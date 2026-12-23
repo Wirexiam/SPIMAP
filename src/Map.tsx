@@ -1,3 +1,4 @@
+import type { Status } from "./progress";
 import L from "leaflet";
 import "leaflet.markercluster";
 import "leaflet/dist/leaflet.css";
@@ -62,15 +63,19 @@ function home(map: L.Map, data: World, instant = false, plan?: Plan) {
   });
 }
 type Props = {
+  stats: Map<string, Status>;
+  marked: boolean;
   plan?: Plan;
   data: World;
   base: string;
   visible: Place[];
   active?: Place;
   step: number;
-  choose: (p?: Place) => void;
+  choose: (p?: Place, n?: number) => void;
 };
 export function MapView({
+  stats,
+  marked,
   plan,
   data,
   base,
@@ -142,17 +147,33 @@ export function MapView({
     const markers = visible
       .filter((p) => p.id !== active?.id)
       .map((p) => {
-        const marker = L.marker(xy(p.spots[0]), {
-          icon: icons.get(p.kind),
-          title: p.title,
+        const status = stats.get(p.id)!;
+        const baseIcon = icons.get(p.kind)!;
+        const icon = status.count
+          ? L.divIcon({
+              ...baseIcon.options,
+              className:
+                "poi-icon " + (status.complete ? "collected" : "started"),
+            })
+          : baseIcon;
+        const title =
+          p.title +
+          (status.complete
+            ? " · Готово"
+            : status.count
+              ? " · " + status.count + " из " + p.spots.length
+              : "");
+        const marker = L.marker(xy(p.spots[status.next]), {
+          icon,
+          title,
           alt: p.title,
           riseOnHover: true,
           keyboard: true,
         });
         const label = document.createElement("span");
-        label.textContent = p.title;
+        label.textContent = title;
         marker.bindTooltip(label, { direction: "top", offset: [0, -16] });
-        marker.on("click", () => pick.current(p));
+        marker.on("click", () => pick.current(p, status.next));
         return marker;
       });
     group.addTo(map);
@@ -160,7 +181,7 @@ export function MapView({
     return () => {
       group.remove();
     };
-  }, [visible, active]);
+  }, [visible, active, stats]);
   useEffect(() => {
     const map = ref.current!;
     if (!active) return;
@@ -188,7 +209,10 @@ export function MapView({
     };
   }, [active, step]);
   return (
-    <main className="world" aria-label={plan?.title ?? "Карта открытого мира"}>
+    <main
+      className={marked ? "world marked" : "world"}
+      aria-label={plan?.title ?? "Карта открытого мира"}
+    >
       <div ref={node} className="surface" />
 
       <div className="north">

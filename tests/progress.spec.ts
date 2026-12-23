@@ -1,0 +1,205 @@
+import { test, expect, type Page } from "@playwright/test";
+
+async function setup(page: Page) {
+  const points = [
+    {
+      id: "quest-a",
+      title: "Путешествие",
+      kind: "quest",
+      related: ["floor-a"],
+      spots: [
+        { x: 100, y: 120, step: 1, label: "Дом" },
+        { x: 120, y: 130, step: 1, label: "Двор" },
+        { x: 140, y: 150, step: 3, label: "Окно" },
+      ],
+    },
+    {
+      id: "floor-a",
+      map: "upper",
+      title: "Путешествие",
+      kind: "quest",
+      related: ["quest-a"],
+      spots: [{ x: 200, y: 200, step: 3, label: "Окно" }],
+    },
+    {
+      id: "building",
+      title: "Дом",
+      kind: "building",
+      spots: [{ x: 100, y: 120 }],
+    },
+    {
+      id: "chest-a",
+      title: "Ларец",
+      kind: "chest",
+      spots: [{ x: 500, y: 500 }],
+    },
+    {
+      id: "herb-a",
+      title: "Трава",
+      kind: "resource",
+      spots: [{ x: 260, y: 310 }],
+    },
+    {
+      id: "herb-b",
+      title: "Трава",
+      kind: "resource",
+      spots: [{ x: 850, y: 770 }],
+    },
+    {
+      id: "herb-c",
+      title: "Ягоды",
+      kind: "resource",
+      spots: [{ x: 650, y: 440 }],
+    },
+  ];
+  const plans = [
+    {
+      id: "upper",
+      parent: "building",
+      title: "Дом",
+      level: "Этаж 1",
+      width: 1024,
+      height: 1024,
+      size: 1024,
+      bounds: [0, 0, 1024, 1024],
+    },
+  ];
+  const tiles = [
+    { file: "tile-1.png", x: 0, y: 0 },
+    { file: "tile-2.png", x: 0, y: 0, map: "upper" },
+  ];
+  await page.route("**/atlas/**", (route) => {
+    const url = route.request().url();
+    if (url.endsWith(".png"))
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"/>',
+      });
+    return route.fulfill({
+      json: url.endsWith("current.json")
+        ? { schema: 1, version: "e".repeat(24) }
+        : {
+            schema: 1,
+            plans,
+            points,
+            tiles,
+            width: 1024,
+            height: 1024,
+            size: 1024,
+          },
+    });
+  });
+}
+for (const width of [390, 1280]) {
+  test(
+    "Поэтапное прохождение, общий этаж и сбор на ширине " + width,
+    async ({ page }) => {
+      await setup(page);
+      await page.setViewportSize({ width, height: 844 });
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      const my = () =>
+        page.getByRole("button", { name: "Мои", exact: true }).click();
+      const back = () =>
+        page.getByRole("button", { name: "Назад", exact: true }).click();
+      const goal = page.locator(".mark-goal");
+      await page.goto("/#quest-a~0");
+      await goal.click();
+      await expect(page.locator(".meter")).toContainText("1 из 3");
+      await page.reload();
+      await expect(goal).toHaveAttribute("aria-pressed", "true");
+      await page.getByText("Весь этап 1").click();
+      await expect(page.locator(".meter")).toContainText("2 из 3");
+      await back();
+      await my();
+      await page.getByText("В процессе").click();
+      await page.locator(".result").click();
+      await expect(page).toHaveURL(/#quest-a~2$/);
+      await goal.click();
+      await expect(page.locator(".meter")).toContainText("3 из 3");
+      await page.locator(".card .result").click();
+      await expect(goal).toHaveAttribute("aria-pressed", "true");
+      await goal.click();
+      await page.locator(".card .result").click();
+      await expect(page.locator(".meter")).toContainText("2 из 3");
+      await back();
+      await page.getByRole("button", { name: "Слои", exact: true }).click();
+      await page.getByLabel("Открыть список: Ресурсы").click();
+      await page.getByLabel("Вид находки").selectOption("Трава");
+      await expect(page.locator(".result")).toHaveCount(2);
+      await page.locator(".result").first().click();
+      await goal.click();
+      await expect(goal).toHaveText("Собрано");
+      await back();
+      await expect(
+        page.locator(".result").filter({ hasText: "✓" }),
+      ).toHaveCount(1);
+      await page.getByRole("button", { name: "Слои", exact: true }).click();
+      await page.getByText("Скрыть отмеченные").click();
+      await page.getByLabel("Открыть список: Ресурсы").click();
+      await expect(page.locator(".result")).toHaveCount(2);
+      await my();
+      await page.getByRole("button", { name: /^Готово/ }).click();
+      await page.locator(".result").click();
+      await expect(goal).toHaveText("Собрано");
+      await goal.click();
+      await expect(goal).toHaveAttribute("aria-pressed", "false");
+      expect(errors).toEqual([]);
+    },
+  );
+}
+test("Старые отметки, вкладки и перенос с объединением", async ({
+  page,
+  context,
+}) => {
+  await setup(page);
+  await page.goto("/#quest-a~1");
+  await page.evaluate(() => localStorage.setItem("atlas.done", '["quest-a"]'));
+  await page.reload();
+  await expect(page.locator(".meter")).toContainText("3 из 3");
+  const other = await context.newPage();
+  await setup(other);
+  await other.goto("/#quest-a~1");
+  await other.locator(".mark-goal").click();
+  await expect(page.locator(".meter")).toContainText("2 из 3");
+  await page.getByLabel("В закладки").click();
+  await page.getByText("Назад", { exact: true }).click();
+  await page.getByRole("button", { name: "Мои", exact: true }).click();
+  const event = page.waitForEvent("download");
+  await page.getByLabel("Скачать прогресс и закладки").click();
+  const stream = await (await event).createReadStream();
+  const parts: Buffer[] = [];
+  for await (const part of stream) parts.push(part);
+  const buffer = Buffer.concat(parts);
+  expect(JSON.parse(buffer.toString()).marks).toEqual([
+    "quest-a~0",
+    "quest-a~2",
+  ]);
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem("atlas.done", '["chest-a"]');
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Мои", exact: true }).click();
+  const input = page.locator('input[type="file"]');
+  await input.setInputFiles({
+    name: "file.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{}"),
+  });
+  await expect(page.getByRole("status")).toContainText("Не удалось");
+  page.once("dialog", (d) => d.accept());
+  await input.setInputFiles({
+    name: "file.json",
+    mimeType: "application/json",
+    buffer,
+  });
+  await expect(page.getByRole("status")).toContainText("объединены");
+  await page.reload();
+  await page.getByRole("button", { name: "Мои", exact: true }).click();
+  await expect(page.locator(".result")).toContainText("Путешествие");
+  await page.getByRole("button", { name: /^Готово/ }).click();
+  await expect(page.locator(".result")).toHaveCount(2);
+  await page.locator(".result").filter({ hasText: "Ларец" }).click();
+  await expect(page.locator(".mark-goal")).toHaveText("Открыто");
+});

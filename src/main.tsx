@@ -33,6 +33,8 @@ import {
 } from "./data";
 import { Navigator } from "./Navigator";
 import type { Plan } from "./data";
+import { useJournal } from "./progress";
+import { Controls, MyPlaces, inSection, type Section } from "./Journal";
 import mark from "../mark.svg";
 import { lazy, Suspense } from "react";
 const MapView = lazy(() =>
@@ -49,14 +51,6 @@ import "./style.css";
 const root = createRoot(document.getElementById("root")!);
 const initial: Kind[] = ["quest", "teleport", "landmark", "building", "sewer"];
 
-function stored(key = "atlas.saved") {
-  try {
-    const items = JSON.parse(localStorage.getItem(key) || "[]");
-    return new Set<string>(Array.isArray(items) ? items : []);
-  } catch {
-    return new Set<string>();
-  }
-}
 function Badge({ kind }: { kind: Kind }) {
   const { color, icon: Icon } = layers[kind];
   return (
@@ -86,16 +80,19 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   );
   const [district, areaFilter] = useState("");
   const [category, categoryFilter] = useState("");
-  const [saved, setSaved] = useState(() => stored());
-  const [done, setDone] = useState(() => stored("atlas.done"));
-  const [hideDone, hide] = useState(false);
+  const [message, setMessage] = useState("");
+  const journal = useJournal(data.points, setMessage);
+  const { saved, bookmark, stats, hideDone, hide } = journal;
+  const [section, changeSection] = useState<Section>("saved");
+  const [myKind, selectKind] = useState("");
+  const [subtype, setSubtype] = useState("");
   const [enabled, setEnabled] = useState(initial);
   const [query, setQuery] = useState("");
   const [scoped, setScoped] = useState(false);
   const [tab, setTab] = useState<"layers" | "list" | "saved">("layers");
   const [limit, setLimit] = useState(60);
   const [expanded, setExpanded] = useState(false);
-  const [message, setMessage] = useState("");
+
   const [newData, setNewData] = useState(false);
   const [info, setInfo] = useState(false);
   const [selection, select] = useState(() => location.hash.slice(1));
@@ -141,11 +138,49 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       ].sort((a, b) => a.localeCompare(b, "ru")),
     [local],
   );
+  const loot =
+    enabled.length === 1 && ["resource", "object", "chest"].includes(enabled[0])
+      ? enabled[0]
+      : undefined;
+  const options = useMemo(
+    () =>
+      loot
+        ? [
+            ...new Set(
+              local
+                .filter((p) => p.kind === loot && inDistrict(p))
+                .map((p) => p.title),
+            ),
+          ].sort((a, b) => a.localeCompare(b, "ru"))
+        : [],
+    [loot, local, district],
+  );
+  const typeFilter = options.includes(subtype) ? subtype : "";
+  const tally = useMemo(() => {
+    const result = new Map<Kind, { finished: number; total: number }>();
+    for (const k of kinds) result.set(k, { finished: 0, total: 0 });
+    for (const p of local) {
+      if (
+        !inDistrict(p) ||
+        (category && p.category !== category) ||
+        (typeFilter && p.kind === loot && p.title !== typeFilter)
+      )
+        continue;
+      const t = result.get(p.kind)!;
+      t.total++;
+      if (stats.get(p.id)!.complete) t.finished++;
+    }
+    return result;
+  }, [stats, local, district, category, typeFilter, loot]);
   const step =
     active && Number.isInteger(+s) && +s >= 0 && +s < active.spots.length
       ? +s
       : 0;
-  function choose(p?: Place, n = 0, plan = current) {
+  function choose(
+    p?: Place,
+    n = p ? stats.get(p.id)!.next : 0,
+    plan = current,
+  ) {
     const hash = p ? p.id + "~" + n : plan ? "map~" + plan.id : "";
     if (hash !== selection)
       history.pushState(null, "", hash ? "#" + hash : location.pathname);
@@ -154,7 +189,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     setInfo(false);
   }
   function reset() {
-    hide(false);
+    setSubtype("");
     setQuery("");
     setScoped(false);
     setTab("layers");
@@ -206,47 +241,36 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   }, [revision]);
   useEffect(() => {
     setLimit(60);
-  }, [tab, query, enabled, scope, district, category]);
+  }, [
+    tab,
+    query,
+    enabled,
+    scope,
+    district,
+    category,
+    section,
+    myKind,
+    typeFilter,
+  ]);
   useEffect(() => {
     if (message) {
       const t = setTimeout(() => setMessage(""), 2600);
       return () => clearTimeout(t);
     }
   }, [message]);
-  function markDone(p: Place) {
-    const copy = new Set(done);
-    if (copy.has(p.id)) copy.delete(p.id);
-    else copy.add(p.id);
-    setDone(copy);
-    try {
-      localStorage.setItem("atlas.done", JSON.stringify([...copy]));
-    } catch {
-      setMessage("Отметки доступны до перезагрузки");
-    }
-  }
-  function bookmark(p: Place) {
-    const copy = new Set(saved);
-    if (copy.has(p.id)) copy.delete(p.id);
-    else copy.add(p.id);
-    setSaved(copy);
-    try {
-      localStorage.setItem("atlas.saved", JSON.stringify([...copy]));
-    } catch {
-      setMessage("Закладки доступны до перезагрузки");
-    }
-  }
   const visible = useMemo(() => {
     const words = norm(query).split(" ").filter(Boolean);
     return entries
       .filter(
         ([p, line]) =>
           (tab === "saved"
-            ? saved.has(p.id)
+            ? inSection(p, section, journal) && (!myKind || myKind === p.kind)
             : !p.legacy &&
-              (!hideDone || !done.has(p.id)) &&
+              (!hideDone || !stats.get(p.id)!.complete) &&
               ((!scoped && query.trim()) ||
                 (p.map === scope &&
                   enabled.includes(p.kind) &&
+                  (!typeFilter || p.title === typeFilter) &&
                   inDistrict(p) &&
                   (!category || p.category === category)))) &&
           words.every((w) => line.includes(w)),
@@ -265,7 +289,10 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     query,
     enabled,
     saved,
-    done,
+    stats,
+    myKind,
+    section,
+    typeFilter,
     hideDone,
     tab,
     scoped,
@@ -283,11 +310,17 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   const hasLayers = layerKinds.some((k) => enabled.includes(k));
   const planOnly = !!current && !local.length;
   const filters = tab === "layers" && !query.trim();
-  const toggle = (k: Kind) =>
+  const toggle = (k: Kind) => {
+    setSubtype("");
     setEnabled((prev) =>
       prev.includes(k) ? prev.filter((a) => a !== k) : prev.concat(k),
     );
+  };
   function changeTab(next: typeof tab) {
+    if (next === "saved") {
+      changeSection("saved");
+      selectKind("");
+    }
     setQuery("");
     setScoped(false);
     setTab(next);
@@ -328,34 +361,43 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           Мои
         </button>
       </div>
-      <div className="row head">
-        <span>
-          {filters ? (
-            planOnly ? (
-              "План без меток"
+      {tab === "saved" ? (
+        <MyPlaces
+          points={data.points}
+          journal={journal}
+          section={section}
+          select={changeSection}
+          filter={myKind}
+          setFilter={selectKind}
+        />
+      ) : (
+        <div className="row head">
+          <span>
+            {filters ? (
+              planOnly ? (
+                "План без меток"
+              ) : (
+                "Показывать на карте"
+              )
+            ) : query ? (
+              <button onClick={() => setScoped(!scoped)}>
+                <ListFilter />
+                {scoped ? "Только выбранные слои" : "Поиск по всем слоям"}
+              </button>
             ) : (
-              "Показывать на карте"
-            )
-          ) : query && tab !== "saved" ? (
-            <button onClick={() => setScoped(!scoped)}>
-              <ListFilter />
-              {scoped ? "Только выбранные слои" : "Поиск по всем слоям"}
+              "Видимые метки"
+            )}
+          </span>
+          {filters && !planOnly ? (
+            <button onClick={() => setEnabled(hasLayers ? [] : kinds)}>
+              {hasLayers ? <EyeOff /> : <Eye />}
+              {hasLayers ? "Скрыть все" : "Показать все"}
             </button>
-          ) : tab === "saved" ? (
-            "Закладки"
           ) : (
-            "Видимые метки"
+            <span>{visible.length}</span>
           )}
-        </span>
-        {filters && !planOnly ? (
-          <button onClick={() => setEnabled(hasLayers ? [] : kinds)}>
-            {hasLayers ? <EyeOff /> : <Eye />}
-            {hasLayers ? "Скрыть все" : "Показать все"}
-          </button>
-        ) : (
-          <span>{visible.length}</span>
-        )}
-      </div>
+        </div>
+      )}
       {filters && !current && districts.length > 1 && (
         <div className="criteria">
           <select
@@ -374,7 +416,10 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               value={category}
               onChange={(e) => {
                 categoryFilter(e.target.value);
-                if (e.target.value) setEnabled(["quest", "poi"]);
+                if (e.target.value) {
+                  setEnabled(["quest", "poi"]);
+                  setSubtype("");
+                }
               }}
             >
               <option value="">Все категории</option>
@@ -397,18 +442,37 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           )}
         </div>
       )}
-      {filters && done.size > 0 && !planOnly && (
-        <button
-          className="progress"
-          aria-pressed={hideDone}
-          onClick={() => hide(!hideDone)}
-        >
-          <Check size={16} />{" "}
-          {hideDone ? "Показать отмеченные" : "Скрыть отмеченные"} ·{" "}
-          {local.filter((p) => done.has(p.id)).length}
-        </button>
+      {tab !== "saved" && !query && options.length > 0 && (
+        <div className="subtype">
+          <select
+            aria-label="Вид находки"
+            value={typeFilter}
+            onChange={(e) => setSubtype(e.target.value)}
+          >
+            <option value="">Все виды</option>
+            {options.map((title) => (
+              <option key={title}>{title}</option>
+            ))}
+          </select>
+        </div>
       )}
-      <div className="scroll" key={tab + filters + scope + query}>
+      {tab !== "saved" &&
+        (hideDone || local.some((p) => stats.get(p.id)!.complete)) &&
+        !planOnly && (
+          <button
+            className="progress"
+            aria-pressed={hideDone}
+            onClick={() => hide(!hideDone)}
+          >
+            <Check size={16} />{" "}
+            {hideDone ? "Показать отмеченные" : "Скрыть отмеченные"} ·{" "}
+            {local.filter((p) => stats.get(p.id)!.complete).length}
+          </button>
+        )}
+      <div
+        className="scroll"
+        key={tab + filters + scope + query + section + myKind + typeFilter}
+      >
         {filters && current && (
           <div className="intro">
             <h2>{current.title}</h2>
@@ -437,15 +501,14 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               >
                 <Badge kind={k} />
                 <span className="title">{layers[k].name}</span>
-                <small>
-                  {district || category
-                    ? local.filter(
-                        (p) =>
-                          p.kind === k &&
-                          inDistrict(p) &&
-                          (!category || p.category === category),
-                      ).length
-                    : counts[k]}
+                <small
+                  title="Отмечено из доступных"
+                  style={
+                    tally.get(k)!.finished ? { color: "#a6f2d0" } : undefined
+                  }
+                >
+                  {tally.get(k)!.finished ? tally.get(k)!.finished + "/" : ""}
+                  {tally.get(k)!.total}
                 </small>
                 <span className="tick">
                   {enabled.includes(k) && (
@@ -463,6 +526,9 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                 className="only"
                 aria-label={"Открыть список: " + layers[k].name}
                 onClick={() => {
+                  setSubtype("");
+                  if (!tally.get(k)!.total || (k !== "quest" && k !== "poi"))
+                    categoryFilter("");
                   setEnabled([k]);
                   changeTab("list");
                 }}
@@ -483,13 +549,23 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                     p.spots.findIndex((s) =>
                       norm(s.label || "").includes(norm(query)),
                     );
-                  choose(p, match && match > 0 ? match : 0);
+                  choose(
+                    p,
+                    typeof match === "number" && match >= 0 ? match : undefined,
+                  );
                 }}
               >
                 <Badge kind={p.kind} />
                 <span className="title">
-                  {done.has(p.id) ? "✓ " : ""}
+                  {stats.get(p.id)!.complete ? "✓ " : ""}
                   {p.title}
+                  {!p.legacy &&
+                    !!stats.get(p.id)!.count &&
+                    p.spots.length > 1 && (
+                      <b className="part">
+                        {stats.get(p.id)!.count}/{p.spots.length}
+                      </b>
+                    )}
                   <small>
                     {p.legacy
                       ? "Архив · "
@@ -513,7 +589,13 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           <div className="empty">
             <MapPin />
             {tab === "saved" && !query
-              ? "Добавьте место в закладки, чтобы вернуться к нему позже."
+              ? myKind
+                ? "В этом разделе нет мест выбранного типа."
+                : section === "saved"
+                  ? "Добавьте место в закладки, чтобы вернуться к нему позже."
+                  : section === "partial"
+                    ? "Здесь появятся задания и места с частично отмеченными целями."
+                    : "Здесь появятся пройденные задания и собранные находки."
               : "Метки не найдены. Проверьте запрос или выберите другие слои."}
           </div>
         )}
@@ -539,10 +621,12 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           data={data}
           base={base}
           visible={markers}
+          stats={stats}
+          marked={!!active && journal.isMarked(active, step)}
           active={active}
           step={step}
-          choose={(p) => {
-            if (p || active) choose(p);
+          choose={(p, n) => {
+            if (p || active) choose(p, n);
             else setExpanded(false);
           }}
         />
@@ -621,7 +705,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           <AnimatePresence mode="wait" initial={false}>
             {active && spot ? (
               <motion.div
-                key={active.id + step}
+                key={active.id + "~" + step}
                 className="card scroll"
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
@@ -638,16 +722,6 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                     <ArrowLeft />
                     Назад
                   </button>
-                  {!active.legacy && (
-                    <button
-                      aria-label="Отметить как пройденное"
-                      title="Отметить как пройденное"
-                      aria-pressed={done.has(id)}
-                      onClick={() => markDone(active)}
-                    >
-                      <Check />
-                    </button>
-                  )}
                   <button
                     aria-label="Скопировать ссылку"
                     onClick={() => link()}
@@ -686,6 +760,14 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                     {active.area}
                   </p>
                 )}
+                {!active.legacy && active.spots.length === 1 && (
+                  <Controls
+                    p={active}
+                    i={step}
+                    journal={journal}
+                    choose={choose}
+                  />
+                )}
                 {!!floors.length && (
                   <div className="open-plan">
                     <strong>Открыть план</strong>
@@ -698,53 +780,65 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                     ))}
                   </div>
                 )}
-                {!floors.length && (
-                  <div className="step">
-                    <div className="row">
-                      <strong>
-                        {spot.step ? "Этап " + spot.step : "Точка на карте"}
-                      </strong>
-                      {active.spots.length > 1 && (
-                        <>
-                          <button
-                            aria-label="Предыдущая точка"
-                            disabled={!step}
-                            onClick={() => choose(active, step - 1)}
-                          >
-                            <ChevronLeft />
-                          </button>
-                          <small>
-                            {step + 1} / {active.spots.length}
-                          </small>
-                          <button
-                            aria-label="Следующая точка"
-                            disabled={step + 1 >= active.spots.length}
-                            onClick={() => choose(active, step + 1)}
-                          >
-                            <ChevronRight />
-                          </button>
-                        </>
+                {!floors.length &&
+                  (active.spots.length > 1 || spot.step || spot.label) && (
+                    <div className="step">
+                      <div className="row">
+                        <strong>
+                          {spot.step ? "Этап " + spot.step : "Точка на карте"}
+                        </strong>
+                        {active.spots.length > 1 && (
+                          <>
+                            <button
+                              aria-label="Предыдущая точка"
+                              disabled={!step}
+                              onClick={() => choose(active, step - 1)}
+                            >
+                              <ChevronLeft />
+                            </button>
+                            <small>
+                              {step + 1} / {active.spots.length}
+                            </small>
+                            <button
+                              aria-label="Следующая точка"
+                              disabled={step + 1 >= active.spots.length}
+                              onClick={() => choose(active, step + 1)}
+                            >
+                              <ChevronRight />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      {spot.label && <p>{spot.label}</p>}
+                      {!active.legacy && active.spots.length > 1 && (
+                        <Controls
+                          p={active}
+                          i={step}
+                          journal={journal}
+                          choose={choose}
+                        />
+                      )}
+                      {active.spots.length > 2 && (
+                        <select
+                          aria-label="Перейти к точке"
+                          value={step}
+                          onChange={(e) =>
+                            choose(active, Number(e.target.value))
+                          }
+                        >
+                          {active.spots.map((v, n) => (
+                            <option key={n} value={n}>
+                              {journal.isMarked(active, n) ? "✓ " : ""}
+                              {v.step
+                                ? "Этап " + v.step + " · "
+                                : "Точка " + (n + 1)}
+                              {v.label}
+                            </option>
+                          ))}
+                        </select>
                       )}
                     </div>
-                    {spot.label && <p>{spot.label}</p>}
-                    {active.spots.length > 2 && (
-                      <select
-                        aria-label="Перейти к точке"
-                        value={step}
-                        onChange={(e) => choose(active, Number(e.target.value))}
-                      >
-                        {active.spots.map((v, n) => (
-                          <option key={n} value={n}>
-                            {v.step
-                              ? "Этап " + v.step + " · "
-                              : "Точка " + (n + 1)}
-                            {v.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                )}
+                  )}
                 {active.related
                   ?.slice()
                   .sort(
@@ -776,7 +870,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                                         v.y === spot.y,
                                     )
                                   : 0;
-                            choose(target, Math.max(0, match));
+                            choose(target, match >= 0 ? match : undefined);
                           }}
                         >
                           <Badge kind={target.kind} />
@@ -869,8 +963,10 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               Встречи с NPC зависят от хода задания. Часть меток основана только
               на ссылке навигации. Положение маркеров и доступность объектов
               могут отличаться в вашей версии игры. Закладки и отметки о
-              прохождении хранятся на этом устройстве. Галочка отмечает всю
-              карточку.
+              прохождении хранятся на этом устройстве. В «Мои» можно скачать
+              копию прогресса и объединить её с отметками в другом браузере. На
+              карте остаётся первая неотмеченная цель. Указанные этапы
+              охватывают только известные позиции этой карты.
             </p>
             <small>
               Редакция {revision.slice(0, 8)} ·{" "}
