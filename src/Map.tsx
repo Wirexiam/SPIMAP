@@ -13,7 +13,14 @@ function markup(element: React.ReactNode) {
   return html;
 }
 import { Plus, Minus, Scan, Compass, RotateCcw } from "lucide-react";
-import { kinds, layers, type Place, type Spot, type World } from "./data";
+import {
+  kinds,
+  layers,
+  type Place,
+  type Spot,
+  type Plan,
+  type World,
+} from "./data";
 const icons = new Map(
   kinds.map((kind) => {
     const { icon: Icon, color } = layers[kind];
@@ -33,7 +40,18 @@ const icons = new Map(
 );
 const xy = (s: Spot): L.LatLngTuple => [-s.y / 16, s.x / 16];
 const small = () => matchMedia("(max-width:760px)").matches;
-function home(map: L.Map, data: World, instant = false) {
+function home(map: L.Map, data: World, instant = false, plan?: Plan) {
+  if (plan) {
+    const [x, y, r, b] = plan.bounds;
+    const bounds = L.latLngBounds([xy({ x, y }), xy({ x: r, y: b })]);
+    map.fitBounds(bounds, {
+      animate: !instant,
+      paddingTopLeft: small() ? [16, 140] : [55, 95],
+      paddingBottomRight: small() ? [28, 118] : [75, 94],
+      maxZoom: 5.25,
+    });
+    return;
+  }
   const bounds = L.latLngBounds([
     xy({ x: data.width * 0.218, y: data.height * 0.073 }),
     xy({ x: data.width * 0.955, y: data.height * 0.898 }),
@@ -44,6 +62,7 @@ function home(map: L.Map, data: World, instant = false) {
   });
 }
 type Props = {
+  plan?: Plan;
   data: World;
   base: string;
   visible: Place[];
@@ -51,15 +70,26 @@ type Props = {
   step: number;
   choose: (p?: Place) => void;
 };
-export function MapView({ data, base, visible, active, step, choose }: Props) {
+export function MapView({
+  plan,
+  data,
+  base,
+  visible,
+  active,
+  step,
+  choose,
+}: Props) {
   const node = useRef<HTMLDivElement>(null);
   const ref = useRef<L.Map | null>(null);
   const pick = useRef(choose);
   pick.current = choose;
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    const region = plan ?? data;
     const m = L.map(node.current!, {
       crs: L.CRS.Simple,
+      // Отложенное завершение масштабирования может сработать уже после смены плана.
+      zoomAnimation: false,
       minZoom: 0,
       maxZoom: 6,
       zoomSnap: 0.25,
@@ -68,17 +98,18 @@ export function MapView({ data, base, visible, active, step, choose }: Props) {
       zoomControl: false,
       preferCanvas: true,
       maxBounds: [
-        [-data.height / 16 - 28, -28],
-        [28, data.width / 16 + 28],
+        [-region.height / 16 - 52, -52],
+        [52, region.width / 16 + 52],
       ],
       maxBoundsViscosity: 0.85,
     });
     ref.current = m;
-    home(m, data, true);
+    home(m, data, true, plan);
     for (const t of data.tiles) {
+      if (t.map !== plan?.id) continue;
       L.imageOverlay(
         base + t.file,
-        [xy(t), xy({ x: t.x + data.size, y: t.y + data.size })],
+        [xy(t), xy({ x: t.x + region.size, y: t.y + region.size })],
         { className: "artwork" },
       )
         .on("error", () => setFailed(true))
@@ -92,7 +123,7 @@ export function MapView({ data, base, visible, active, step, choose }: Props) {
       m.remove();
       ref.current = null;
     };
-  }, [data, base]);
+  }, [data, base, plan]);
   useEffect(() => {
     const map = ref.current!;
     const group = L.markerClusterGroup({
@@ -145,8 +176,8 @@ export function MapView({ data, base, visible, active, step, choose }: Props) {
       zIndexOffset: 2000,
       title: active.title,
     }).addTo(map);
-    const zoom = Math.max(map.getZoom(), 4);
-    const offset = small() ? Math.min(140, map.getSize().y * 0.17) : 0;
+    const zoom = Math.max(map.getZoom(), plan ? 4.5 : 4);
+    const offset = small() ? Math.min(126, map.getSize().y * 0.135) : 0;
     map.setView(
       map.unproject(map.project(pos, zoom).add([0, offset]), zoom),
       zoom,
@@ -157,13 +188,9 @@ export function MapView({ data, base, visible, active, step, choose }: Props) {
     };
   }, [active, step]);
   return (
-    <main className="world" aria-label="Карта открытого мира">
+    <main className="world" aria-label={plan?.title ?? "Карта открытого мира"}>
       <div ref={node} className="surface" />
-      <div className="map-title">
-        <i />
-        Открытый мир
-        <i />
-      </div>
+
       <div className="north">
         <b>С</b>
         <Compass size={39} strokeWidth={1.2} />
@@ -177,7 +204,7 @@ export function MapView({ data, base, visible, active, step, choose }: Props) {
         </button>
         <button
           aria-label="Обзор карты"
-          onClick={() => home(ref.current!, data)}
+          onClick={() => home(ref.current!, data, false, plan)}
         >
           <Scan />
         </button>

@@ -31,6 +31,8 @@ import {
   type Place,
   type Kind,
 } from "./data";
+import { Navigator } from "./Navigator";
+import type { Plan } from "./data";
 import mark from "../mark.svg";
 import { lazy, Suspense } from "react";
 const MapView = lazy(() =>
@@ -45,11 +47,11 @@ import "@fontsource/cormorant-garamond/cyrillic-600.css";
 import "./style.css";
 
 const root = createRoot(document.getElementById("root")!);
-const initial: Kind[] = ["quest", "teleport", "landmark"];
+const initial: Kind[] = ["quest", "teleport", "landmark", "building", "sewer"];
 
-function stored() {
+function stored(key = "atlas.saved") {
   try {
-    const items = JSON.parse(localStorage.getItem("atlas.saved") || "[]");
+    const items = JSON.parse(localStorage.getItem(key) || "[]");
     return new Set<string>(Array.isArray(items) ? items : []);
   } catch {
     return new Set<string>();
@@ -68,18 +70,25 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     () => new Map(data.points.map((p) => [p.id, p])),
     [data],
   );
+  const plans = data.plans ?? [];
   const entries = useMemo(
-    () => data.points.map((p) => [p, index(p)] as const),
-    [data],
-  );
-  const counts = useMemo(
     () =>
-      Object.fromEntries(
-        kinds.map((k) => [k, data.points.filter((p) => p.kind === k).length]),
+      data.points.map(
+        (p) =>
+          [
+            p,
+            index(p) +
+              " " +
+              norm(plans.find((f) => f.id === p.map)?.level ?? ""),
+          ] as const,
       ),
     [data],
   );
-  const [saved, setSaved] = useState(stored);
+  const [district, areaFilter] = useState("");
+  const [category, categoryFilter] = useState("");
+  const [saved, setSaved] = useState(() => stored());
+  const [done, setDone] = useState(() => stored("atlas.done"));
+  const [hideDone, hide] = useState(false);
   const [enabled, setEnabled] = useState(initial);
   const [query, setQuery] = useState("");
   const [scoped, setScoped] = useState(false);
@@ -92,25 +101,89 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   const [selection, select] = useState(() => location.hash.slice(1));
   const [id, s] = selection.split("~");
   const active = byId.get(id);
+  const current = plans.find(
+    (f) => f.id === (active?.map ?? (id === "map" ? s : undefined)),
+  );
+  const scope = current?.id;
+  const local = useMemo(
+    () => data.points.filter((p) => p.map === scope && !p.legacy),
+    [data, scope],
+  );
+  const counts = useMemo(
+    () =>
+      Object.fromEntries(
+        kinds.map((k) => [k, local.filter((p) => p.kind === k).length]),
+      ),
+    [local],
+  );
+  const inDistrict = (p: Place) =>
+    !district || p.area?.split(",").some((s) => norm(s) === norm(district));
+  const districts = useMemo(
+    () =>
+      [
+        ...new Set(
+          local
+            .map((p) => p.area)
+            .filter((a): a is string => !!a && !a.includes(",")),
+        ),
+      ].sort((a, b) => a.localeCompare(b, "ru")),
+    [local],
+  );
+  const categories = useMemo(
+    () =>
+      [
+        ...new Set(
+          local
+            .filter((p) => p.kind === "quest" || p.kind === "poi")
+            .map((p) => p.category)
+            .filter((a): a is string => !!a),
+        ),
+      ].sort((a, b) => a.localeCompare(b, "ru")),
+    [local],
+  );
   const step =
     active && Number.isInteger(+s) && +s >= 0 && +s < active.spots.length
       ? +s
       : 0;
-  function choose(p?: Place, n = 0) {
-    const hash = p ? p.id + "~" + n : "";
+  function choose(p?: Place, n = 0, plan = current) {
+    const hash = p ? p.id + "~" + n : plan ? "map~" + plan.id : "";
     if (hash !== selection)
       history.pushState(null, "", hash ? "#" + hash : location.pathname);
     select(hash);
     setExpanded(false);
     setInfo(false);
   }
+  function reset() {
+    hide(false);
+    setQuery("");
+    setScoped(false);
+    setTab("layers");
+    setEnabled(initial);
+    areaFilter("");
+    categoryFilter("");
+  }
+  function visit(plan?: Plan) {
+    reset();
+    if (plan) setEnabled(kinds);
+    if (plan) choose(undefined, 0, plan);
+    else {
+      if (selection) history.pushState(null, "", location.pathname);
+      select("");
+      setExpanded(false);
+    }
+  }
+  useEffect(() => {
+    areaFilter("");
+    categoryFilter("");
+    setEnabled(scope ? kinds : initial);
+  }, [scope]);
   useEffect(() => {
     const change = () => {
       select(location.hash.slice(1));
       setExpanded(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         choose();
         setExpanded(false);
       }
@@ -133,13 +206,24 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   }, [revision]);
   useEffect(() => {
     setLimit(60);
-  }, [tab, query, enabled]);
+  }, [tab, query, enabled, scope, district, category]);
   useEffect(() => {
     if (message) {
       const t = setTimeout(() => setMessage(""), 2600);
       return () => clearTimeout(t);
     }
   }, [message]);
+  function markDone(p: Place) {
+    const copy = new Set(done);
+    if (copy.has(p.id)) copy.delete(p.id);
+    else copy.add(p.id);
+    setDone(copy);
+    try {
+      localStorage.setItem("atlas.done", JSON.stringify([...copy]));
+    } catch {
+      setMessage("Отметки доступны до перезагрузки");
+    }
+  }
   function bookmark(p: Place) {
     const copy = new Set(saved);
     if (copy.has(p.id)) copy.delete(p.id);
@@ -158,17 +242,46 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
         ([p, line]) =>
           (tab === "saved"
             ? saved.has(p.id)
-            : (!scoped && query.trim()) || enabled.includes(p.kind)) &&
+            : !p.legacy &&
+              (!hideDone || !done.has(p.id)) &&
+              ((!scoped && query.trim()) ||
+                (p.map === scope &&
+                  enabled.includes(p.kind) &&
+                  inDistrict(p) &&
+                  (!category || p.category === category)))) &&
           words.every((w) => line.includes(w)),
       )
       .map(([p]) => p)
       .sort(
         (a, b) =>
+          Number(!!a.legacy) - Number(!!b.legacy) ||
+          Number(b.map === scope) - Number(a.map === scope) ||
           Number(norm(b.title).startsWith(norm(query))) -
             Number(norm(a.title).startsWith(norm(query))) ||
           a.title.localeCompare(b.title, "ru"),
       );
-  }, [entries, query, enabled, saved, tab, scoped]);
+  }, [
+    entries,
+    query,
+    enabled,
+    saved,
+    done,
+    hideDone,
+    tab,
+    scoped,
+    scope,
+    district,
+    category,
+  ]);
+  const markers = useMemo(
+    () =>
+      active?.legacy ? [] : visible.filter((p) => p.map === scope && !p.legacy),
+    [visible, scope, active?.legacy],
+  );
+  const floors = plans.filter((f) => f.parent === id);
+  const layerKinds = kinds.filter((k) => counts[k]);
+  const hasLayers = layerKinds.some((k) => enabled.includes(k));
+  const planOnly = !!current && !local.length;
   const filters = tab === "layers" && !query.trim();
   const toggle = (k: Kind) =>
     setEnabled((prev) =>
@@ -182,12 +295,12 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     setExpanded(true);
   }
   const spot = active?.spots[step];
-  const link = async () => {
+  const link = async (url = location.href) => {
     try {
-      await navigator.clipboard.writeText(location.href);
+      await navigator.clipboard.writeText(url);
       setMessage("Ссылка скопирована");
     } catch {
-      window.prompt("Ссылка на точку", location.href);
+      window.prompt("Ссылка на точку", url);
     }
   };
   const list = (
@@ -218,7 +331,11 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       <div className="row head">
         <span>
           {filters ? (
-            "Показывать на карте"
+            planOnly ? (
+              "План без меток"
+            ) : (
+              "Показывать на карте"
+            )
           ) : query && tab !== "saved" ? (
             <button onClick={() => setScoped(!scoped)}>
               <ListFilter />
@@ -230,18 +347,85 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
             "Видимые метки"
           )}
         </span>
-        {filters ? (
-          <button onClick={() => setEnabled(enabled.length ? [] : kinds)}>
-            {enabled.length ? <EyeOff /> : <Eye />}
-            {enabled.length ? "Скрыть все" : "Показать все"}
+        {filters && !planOnly ? (
+          <button onClick={() => setEnabled(hasLayers ? [] : kinds)}>
+            {hasLayers ? <EyeOff /> : <Eye />}
+            {hasLayers ? "Скрыть все" : "Показать все"}
           </button>
         ) : (
           <span>{visible.length}</span>
         )}
       </div>
-      <div className="scroll" key={tab + filters}>
+      {filters && !current && districts.length > 1 && (
+        <div className="criteria">
+          <select
+            aria-label="Район"
+            value={district}
+            onChange={(e) => areaFilter(e.target.value)}
+          >
+            <option value="">Все районы</option>
+            {districts.map((a) => (
+              <option key={a}>{a}</option>
+            ))}
+          </select>
+          {categories.length > 0 && (
+            <select
+              aria-label="Категория задания"
+              value={category}
+              onChange={(e) => {
+                categoryFilter(e.target.value);
+                if (e.target.value) setEnabled(["quest", "poi"]);
+              }}
+            >
+              <option value="">Все категории</option>
+              {categories.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+          )}
+          {(category || district) && (
+            <button
+              aria-label="Очистить фильтры"
+              onClick={() => {
+                areaFilter("");
+                categoryFilter("");
+                setEnabled(initial);
+              }}
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+      )}
+      {filters && done.size > 0 && !planOnly && (
+        <button
+          className="progress"
+          aria-pressed={hideDone}
+          onClick={() => hide(!hideDone)}
+        >
+          <Check size={16} />{" "}
+          {hideDone ? "Показать отмеченные" : "Скрыть отмеченные"} ·{" "}
+          {local.filter((p) => done.has(p.id)).length}
+        </button>
+      )}
+      <div className="scroll" key={tab + filters + scope + query}>
+        {filters && current && (
+          <div className="intro">
+            <h2>{current.title}</h2>
+            <p>{current.level}</p>
+            {planOnly && (
+              <p className="fine">
+                Показан план этажа. Для этого уровня нет меток с подтверждённой
+                привязкой.
+              </p>
+            )}
+            <button onClick={() => choose(byId.get(current.parent))}>
+              <ArrowLeft size={16} />К месту на поверхности
+            </button>
+          </div>
+        )}
         {filters ? (
-          kinds.map((k) => (
+          layerKinds.map((k) => (
             <div
               key={k}
               className={"layer " + (enabled.includes(k) ? "enabled" : "")}
@@ -253,7 +437,16 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               >
                 <Badge kind={k} />
                 <span className="title">{layers[k].name}</span>
-                <small>{counts[k]}</small>
+                <small>
+                  {district || category
+                    ? local.filter(
+                        (p) =>
+                          p.kind === k &&
+                          inDistrict(p) &&
+                          (!category || p.category === category),
+                      ).length
+                    : counts[k]}
+                </small>
                 <span className="tick">
                   {enabled.includes(k) && (
                     <motion.span
@@ -295,9 +488,16 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               >
                 <Badge kind={p.kind} />
                 <span className="title">
+                  {done.has(p.id) ? "✓ " : ""}
                   {p.title}
                   <small>
-                    {p.area || layers[p.kind].name} · №{p.id.split("-").pop()}
+                    {p.legacy
+                      ? "Архив · "
+                      : p.map
+                        ? plans.find((f) => f.id === p.map)?.level + " · "
+                        : ""}
+                    {p.area || p.category || layers[p.kind].name} · №
+                    {p.id.split("-").pop()}
                   </small>
                 </span>
                 <ChevronRight size={16} />
@@ -323,16 +523,22 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   return (
     <div
       className={
-        "app " + (expanded ? "expanded " : "") + (active ? "detail" : "")
+        "app " +
+        (expanded ? "expanded " : "") +
+        (active ? "detail " : "") +
+        (current ? "inside " : "") +
+        (planOnly ? "plan-only" : "")
       }
     >
       <Suspense
         fallback={<div className="loading world">Открываем карту…</div>}
       >
         <MapView
+          key={scope || "surface"}
+          plan={current}
           data={data}
           base={base}
-          visible={visible}
+          visible={markers}
           active={active}
           step={step}
           choose={(p) => {
@@ -341,6 +547,19 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           }}
         />
       </Suspense>
+      {plans.length > 0 && (
+        <Navigator
+          plans={plans}
+          current={current}
+          places={data.points}
+          visit={visit}
+          parent={() => {
+            reset();
+            if (current) choose(byId.get(current.parent));
+          }}
+          share={() => link(location.href.split("#")[0] + "#map~" + scope)}
+        />
+      )}
       <aside>
         <header>
           <img src={mark} alt="" width="50" height="50" />
@@ -388,15 +607,21 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               onClick={() => setExpanded(!expanded)}
             >
               <Layers3 size={18} />
-              {filters ? "Слои карты" : "Результаты"}
-              <small>{visible.length}</small>
+              {filters
+                ? planOnly
+                  ? "План этажа"
+                  : "Слои карты"
+                : "Результаты"}
+              <small>
+                {planOnly && filters ? "Без меток" : visible.length}
+              </small>
               {expanded ? <ChevronDown /> : <ChevronUp />}
             </button>
           )}
           <AnimatePresence mode="wait" initial={false}>
             {active && spot ? (
               <motion.div
-                key={active.id}
+                key={active.id + step}
                 className="card scroll"
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
@@ -413,7 +638,20 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                     <ArrowLeft />
                     Назад
                   </button>
-                  <button aria-label="Скопировать ссылку" onClick={link}>
+                  {!active.legacy && (
+                    <button
+                      aria-label="Отметить как пройденное"
+                      title="Отметить как пройденное"
+                      aria-pressed={done.has(id)}
+                      onClick={() => markDone(active)}
+                    >
+                      <Check />
+                    </button>
+                  )}
+                  <button
+                    aria-label="Скопировать ссылку"
+                    onClick={() => link()}
+                  >
                     <Link2 />
                   </button>
                   <button
@@ -432,92 +670,129 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                   {layers[active.kind].name}
                   <small>№{active.id.split("-").pop()}</small>
                 </div>
+                {active.legacy && (
+                  <p className="warning">
+                    Архивная запись. Доступность или привязка не подтверждена.
+                    Старая позиция показана отдельно.
+                  </p>
+                )}
                 <h2>{active.title}</h2>
+                {active.category && (
+                  <p className="category">{active.category}</p>
+                )}
                 {active.area && (
                   <p className="area">
                     <MapPin size={15} />
                     {active.area}
                   </p>
                 )}
-                <div className="step">
-                  <div className="row">
-                    <strong>
-                      {spot.step ? "Этап " + spot.step : "Точка на карте"}
-                    </strong>
-                    {active.spots.length > 1 && (
-                      <>
-                        <button
-                          aria-label="Предыдущая точка"
-                          disabled={!step}
-                          onClick={() => choose(active, step - 1)}
-                        >
-                          <ChevronLeft />
-                        </button>
-                        <small>
-                          {step + 1} / {active.spots.length}
-                        </small>
-                        <button
-                          aria-label="Следующая точка"
-                          disabled={step + 1 >= active.spots.length}
-                          onClick={() => choose(active, step + 1)}
-                        >
-                          <ChevronRight />
-                        </button>
-                      </>
+                {!!floors.length && (
+                  <div className="open-plan">
+                    <strong>Открыть план</strong>
+                    {floors.map((f) => (
+                      <button key={f.id} onClick={() => visit(f)}>
+                        <Layers3 size={16} />
+                        {f.level}
+                        <ChevronRight size={16} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!floors.length && (
+                  <div className="step">
+                    <div className="row">
+                      <strong>
+                        {spot.step ? "Этап " + spot.step : "Точка на карте"}
+                      </strong>
+                      {active.spots.length > 1 && (
+                        <>
+                          <button
+                            aria-label="Предыдущая точка"
+                            disabled={!step}
+                            onClick={() => choose(active, step - 1)}
+                          >
+                            <ChevronLeft />
+                          </button>
+                          <small>
+                            {step + 1} / {active.spots.length}
+                          </small>
+                          <button
+                            aria-label="Следующая точка"
+                            disabled={step + 1 >= active.spots.length}
+                            onClick={() => choose(active, step + 1)}
+                          >
+                            <ChevronRight />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {spot.label && <p>{spot.label}</p>}
+                    {active.spots.length > 2 && (
+                      <select
+                        aria-label="Перейти к точке"
+                        value={step}
+                        onChange={(e) => choose(active, Number(e.target.value))}
+                      >
+                        {active.spots.map((v, n) => (
+                          <option key={n} value={n}>
+                            {v.step
+                              ? "Этап " + v.step + " · "
+                              : "Точка " + (n + 1)}
+                            {v.label}
+                          </option>
+                        ))}
+                      </select>
                     )}
                   </div>
-                  {spot.label && <p>{spot.label}</p>}
-                  {active.spots.length > 2 && (
-                    <select
-                      aria-label="Перейти к точке"
-                      value={step}
-                      onChange={(e) => choose(active, Number(e.target.value))}
-                    >
-                      {active.spots.map((v, n) => (
-                        <option key={n} value={n}>
-                          {v.step
-                            ? "Этап " + v.step + " · "
-                            : "Точка " + (n + 1)}
-                          {v.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
+                )}
+                {active.related
+                  ?.slice()
+                  .sort(
+                    (a, b) =>
+                      Number(byId.get(b)?.map !== scope) -
+                      Number(byId.get(a)?.map !== scope),
+                  )
+                  .map((i) => {
+                    const target = byId.get(i);
+                    return (
+                      target && (
+                        <button
+                          key={i}
+                          className="row result"
+                          onClick={() => {
+                            const match =
+                              target.map !== active.map && spot.step
+                                ? target.spots.findIndex(
+                                    (v) =>
+                                      v.step === spot.step &&
+                                      v.label === spot.label,
+                                  )
+                                : active.kind === "npc" ||
+                                    active.kind === "navigation"
+                                  ? target.spots.findIndex(
+                                      (v) =>
+                                        v.step === spot.step &&
+                                        v.x === spot.x &&
+                                        v.y === spot.y,
+                                    )
+                                  : 0;
+                            choose(target, Math.max(0, match));
+                          }}
+                        >
+                          <Badge kind={target.kind} />
+                          <span className="title">
+                            {target.title}
+                            <small>
+                              {active.linkLabels?.[i] ||
+                                "Связано · " + layers[target.kind].name}
+                            </small>
+                          </span>
+                          <ChevronRight />
+                        </button>
+                      )
+                    );
+                  })}
                 {active.text && <p className="copy">{active.text}</p>}
-                {active.related?.map((i) => {
-                  const target = byId.get(i);
-                  return (
-                    target && (
-                      <button
-                        key={i}
-                        className="row result"
-                        onClick={() => {
-                          const match =
-                            active.kind === "npc"
-                              ? target.spots.findIndex(
-                                  (v) =>
-                                    v.step === spot.step &&
-                                    v.x === spot.x &&
-                                    v.y === spot.y,
-                                )
-                              : 0;
-                          choose(target, Math.max(0, match));
-                        }}
-                      >
-                        <Badge kind={target.kind} />
-                        <span className="title">
-                          {target.title}
-                          <small>
-                            {active.linkLabels?.[i] ||
-                              "Связано · " + layers[target.kind].name}
-                          </small>
-                        </span>
-                        <ChevronRight />
-                      </button>
-                    )
-                  );
-                })}
                 {spot.step && (
                   <p className="fine">
                     Метка указывает на цель этапа. Место получения задания может
@@ -542,11 +817,12 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
         <footer>
           <span>
             <i />
-            {visible.length.toLocaleString("ru")} на карте
+            {markers.length.toLocaleString("ru")} на карте
           </span>
           <button
             onClick={() => {
-              setEnabled(initial);
+              reset();
+              if (current) setEnabled(kinds);
               changeTab("layers");
               setExpanded(false);
             }}
@@ -584,18 +860,21 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
             </button>
             <h2>О карте</h2>
             <p>
-              Неофициальная карта открытого мира Silver Palace. Выберите слой
-              или найдите задание по названию и тексту цели. Цифры на карте
-              объединяют соседние метки.
+              Неофициальная карта Silver Palace. Нажмите на название карты,
+              чтобы открыть здание или канализацию. Стрелка возвращает к месту
+              на поверхности. Выберите слой или найдите задание по названию и
+              тексту цели. Цифры на карте объединяют соседние метки.
             </p>
             <p>
               Встречи с NPC зависят от хода задания. Часть меток основана только
               на ссылке навигации. Положение маркеров и доступность объектов
-              могут отличаться в вашей версии игры. Закладки хранятся на этом
-              устройстве.
+              могут отличаться в вашей версии игры. Закладки и отметки о
+              прохождении хранятся на этом устройстве. Галочка отмечает всю
+              карточку.
             </p>
             <small>
-              Редакция {revision.slice(0, 8)} · {data.points.length} записей
+              Редакция {revision.slice(0, 8)} ·{" "}
+              {data.points.filter((p) => !p.legacy).length} записей
             </small>
           </div>
         </div>
