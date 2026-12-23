@@ -17,6 +17,7 @@ import {
   EyeOff,
   ListFilter,
   Info,
+  Send,
   ChevronUp,
   ChevronDown,
   RefreshCw,
@@ -59,6 +60,23 @@ function Badge({ kind }: { kind: Kind }) {
     </span>
   );
 }
+function TelegramLink({ caption = false }: { caption?: boolean }) {
+  const label = "Новости и гайды по Silver Palace — VELN в Telegram";
+  return (
+    <a
+      className={caption ? "telegram telegram-caption" : "telegram"}
+      href="https://t.me/velnpaystore"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      title={label}
+    >
+      <Send size={19} aria-hidden="true" />
+      {caption && label}
+    </a>
+  );
+}
+
 function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   const byId = useMemo(
     () => new Map(data.points.map((p) => [p.id, p])),
@@ -651,6 +669,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
             <h1>Silver Palace</h1>
             <p>Интерактивная карта</p>
           </div>
+          <TelegramLink />
           <button aria-label="О карте" onClick={() => setInfo(true)}>
             <Info size={18} />
           </button>
@@ -686,21 +705,24 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
         </label>
         <div className="sheet">
           {!active && (
-            <button
-              className="handle row"
-              onClick={() => setExpanded(!expanded)}
-            >
-              <Layers3 size={18} />
-              {filters
-                ? planOnly
-                  ? "План этажа"
-                  : "Слои карты"
-                : "Результаты"}
-              <small>
-                {planOnly && filters ? "Без меток" : visible.length}
-              </small>
-              {expanded ? <ChevronDown /> : <ChevronUp />}
-            </button>
+            <div className="sheet-actions">
+              <button
+                className="handle row"
+                onClick={() => setExpanded(!expanded)}
+              >
+                <Layers3 size={18} />
+                {filters
+                  ? planOnly
+                    ? "План этажа"
+                    : "Слои карты"
+                  : "Результаты"}
+                <small>
+                  {planOnly && filters ? "Без меток" : visible.length}
+                </small>
+                {expanded ? <ChevronDown /> : <ChevronUp />}
+              </button>
+              <TelegramLink />
+            </div>
           )}
           <AnimatePresence mode="wait" initial={false}>
             {active && spot ? (
@@ -968,6 +990,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               карте остаётся первая неотмеченная цель. Указанные этапы
               охватывают только известные позиции этой карты.
             </p>
+            <TelegramLink caption />
             <small>
               Редакция {revision.slice(0, 8)} ·{" "}
               {data.points.filter((p) => !p.legacy).length} записей
