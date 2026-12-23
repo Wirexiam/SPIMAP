@@ -1,0 +1,16 @@
+*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/package.json
+!/package-lock.json
+!/index.html
+!/mark.svg
+!/tsconfig.json
+!/playwright.config.ts
+!/src/
+!/src/*.tsx
+!/src/*.ts
+!/src/*.css
+!/tests/
+!/tests/*.ts

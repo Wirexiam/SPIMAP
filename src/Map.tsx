@@ -1,0 +1,192 @@
+import L from "leaflet";
+import "leaflet.markercluster";
+import "leaflet/dist/leaflet.css";
+import { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
+function markup(element: React.ReactNode) {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  flushSync(() => root.render(element));
+  const html = container.innerHTML;
+  root.unmount();
+  return html;
+}
+import { Plus, Minus, Scan, Compass, RotateCcw } from "lucide-react";
+import { kinds, layers, type Place, type Spot, type World } from "./data";
+const icons = new Map(
+  kinds.map((kind) => {
+    const { icon: Icon, color } = layers[kind];
+    return [
+      kind,
+      L.divIcon({
+        className: "poi-icon",
+        iconSize: [32, 32],
+        html: markup(
+          <span className="pin" style={{ color }}>
+            <Icon size={18} />
+          </span>,
+        ),
+      }),
+    ];
+  }),
+);
+const xy = (s: Spot): L.LatLngTuple => [-s.y / 16, s.x / 16];
+const small = () => matchMedia("(max-width:760px)").matches;
+function home(map: L.Map, data: World, instant = false) {
+  const bounds = L.latLngBounds([
+    xy({ x: data.width * 0.218, y: data.height * 0.073 }),
+    xy({ x: data.width * 0.955, y: data.height * 0.898 }),
+  ]);
+  const zoom = map.getBoundsZoom(bounds, false);
+  map.setView(bounds.getCenter(), Math.max(0, zoom + (small() ? 1.72 : 0.19)), {
+    animate: !instant,
+  });
+}
+type Props = {
+  data: World;
+  base: string;
+  visible: Place[];
+  active?: Place;
+  step: number;
+  choose: (p?: Place) => void;
+};
+export function MapView({ data, base, visible, active, step, choose }: Props) {
+  const node = useRef<HTMLDivElement>(null);
+  const ref = useRef<L.Map | null>(null);
+  const pick = useRef(choose);
+  pick.current = choose;
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const m = L.map(node.current!, {
+      crs: L.CRS.Simple,
+      minZoom: 0,
+      maxZoom: 6,
+      zoomSnap: 0.25,
+      zoomDelta: 0.75,
+      attributionControl: false,
+      zoomControl: false,
+      preferCanvas: true,
+      maxBounds: [
+        [-data.height / 16 - 28, -28],
+        [28, data.width / 16 + 28],
+      ],
+      maxBoundsViscosity: 0.85,
+    });
+    ref.current = m;
+    home(m, data, true);
+    for (const t of data.tiles) {
+      L.imageOverlay(
+        base + t.file,
+        [xy(t), xy({ x: t.x + data.size, y: t.y + data.size })],
+        { className: "artwork" },
+      )
+        .on("error", () => setFailed(true))
+        .addTo(m);
+    }
+    const resize = new ResizeObserver(() => m.invalidateSize());
+    resize.observe(node.current!);
+    m.on("click", () => pick.current());
+    return () => {
+      resize.disconnect();
+      m.remove();
+      ref.current = null;
+    };
+  }, [data, base]);
+  useEffect(() => {
+    const map = ref.current!;
+    const group = L.markerClusterGroup({
+      maxClusterRadius: small() ? 70 : 54,
+      showCoverageOnHover: false,
+      animate: false,
+      spiderfyDistanceMultiplier: 1.55,
+
+      iconCreateFunction: (c) =>
+        L.divIcon({
+          className: "cluster",
+          iconSize: [38, 38],
+          html: "<span>" + c.getChildCount() + "</span>",
+        }),
+    });
+    const markers = visible
+      .filter((p) => p.id !== active?.id)
+      .map((p) => {
+        const marker = L.marker(xy(p.spots[0]), {
+          icon: icons.get(p.kind),
+          title: p.title,
+          alt: p.title,
+          riseOnHover: true,
+          keyboard: true,
+        });
+        const label = document.createElement("span");
+        label.textContent = p.title;
+        marker.bindTooltip(label, { direction: "top", offset: [0, -16] });
+        marker.on("click", () => pick.current(p));
+        return marker;
+      });
+    group.addTo(map);
+    group.addLayers(markers);
+    return () => {
+      group.remove();
+    };
+  }, [visible, active]);
+  useEffect(() => {
+    const map = ref.current!;
+    if (!active) return;
+    const spot = active.spots[step];
+    const pos = xy(spot);
+    const icon = L.divIcon({
+      className: "chosen",
+      iconSize: [46, 46],
+      html: icons.get(active.kind)!.options.html,
+    });
+    const marker = L.marker(pos, {
+      icon,
+      zIndexOffset: 2000,
+      title: active.title,
+    }).addTo(map);
+    const zoom = Math.max(map.getZoom(), 4);
+    const offset = small() ? Math.min(140, map.getSize().y * 0.17) : 0;
+    map.setView(
+      map.unproject(map.project(pos, zoom).add([0, offset]), zoom),
+      zoom,
+      { animate: !matchMedia("(prefers-reduced-motion: reduce)").matches },
+    );
+    return () => {
+      marker.remove();
+    };
+  }, [active, step]);
+  return (
+    <main className="world" aria-label="Карта открытого мира">
+      <div ref={node} className="surface" />
+      <div className="map-title">
+        <i />
+        Открытый мир
+        <i />
+      </div>
+      <div className="north">
+        <b>С</b>
+        <Compass size={39} strokeWidth={1.2} />
+      </div>
+      <div className="tools">
+        <button aria-label="Приблизить" onClick={() => ref.current?.zoomIn()}>
+          <Plus />
+        </button>
+        <button aria-label="Отдалить" onClick={() => ref.current?.zoomOut()}>
+          <Minus />
+        </button>
+        <button
+          aria-label="Обзор карты"
+          onClick={() => home(ref.current!, data)}
+        >
+          <Scan />
+        </button>
+      </div>
+      {failed && (
+        <button className="notice" onClick={() => location.reload()}>
+          <RotateCcw size={16} /> Загрузить плитки заново
+        </button>
+      )}
+    </main>
+  );
+}
