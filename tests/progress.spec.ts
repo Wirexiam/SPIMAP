@@ -80,6 +80,31 @@ async function setup(page: Page) {
         ? { schema: 1, version: "e".repeat(24) }
         : {
             schema: 1,
+            cases: [
+              {
+                id: "case-a",
+                title: "Красная дверь",
+                english: "Red Door",
+                aliases: ["secret passage"],
+                summary: "Две двери",
+                observed: true,
+                actions: [
+                  { label: "Войти", outcome: "Нашли ключ" },
+                  { label: "Остаться", outcome: "Начался дождь" },
+                ],
+                reward: "Приз",
+              },
+              {
+                id: "case-b",
+                title: "Синий зал",
+                english: "Blue Hall",
+                aliases: [],
+                summary: "Окно",
+                observed: false,
+                actions: [{ label: "Открыть" }, { label: "Закрыть" }],
+                shared: "Два исхода",
+              },
+            ],
             plans,
             points,
             tiles,
@@ -203,3 +228,57 @@ test("Старые отметки, вкладки и перенос с объе�
   await page.locator(".result").filter({ hasText: "Ларец" }).click();
   await expect(page.locator(".mark-goal")).toHaveText("Открыто");
 });
+for (const width of [360, 1280]) {
+  test(
+    "События, карточка игрока и ссылка на этаж " + width,
+    async ({ page, context }) => {
+      await setup(page);
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.setViewportSize({ width, height: 760 });
+      await page.goto("/");
+      const desk = page.locator("dialog.desk");
+      await page.getByRole("button", { name: "Симуляция дел" }).click();
+      await expect(desk.getByText("Синий зал")).toBeHidden();
+      await desk.getByText("По текстам клиента", { exact: false }).click();
+      await desk.getByText("Синий зал").click();
+      await expect(desk.locator("details")).toHaveCount(1);
+      await expect(desk.getByText("Два исхода")).toBeHidden();
+      await desk.getByText("Все события").click();
+      await desk.getByText("Красная дверь").click();
+      await expect(page).toHaveURL(/#case-a$/);
+      await expect(desk.getByText("Нашли ключ")).toBeHidden();
+      await desk.getByText("Последствия").first().click();
+      await expect(desk.getByText("Нашли ключ")).toBeVisible();
+      await expect(desk.getByText("Приз")).toBeVisible();
+      await desk.getByText("Отметить как встреченное").click();
+      await page.reload();
+      await expect(desk.getByText("Нашли ключ")).toBeHidden();
+      await expect(desk.getByText("Отмечено как встреченное")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.getByLabel("Поиск по карте").fill("secret passage");
+      await page.locator(".case-hit").click();
+      await expect(desk.locator("h2")).toHaveText("Красная дверь");
+      await desk.getByLabel("Закрыть окно").click();
+      await page.getByRole("button", { name: "Моя карточка" }).click();
+      await expect(desk.locator(".player-events b")).toHaveText("1");
+      await desk.getByLabel("Никнейм").fill("Лиса");
+      await desk.getByLabel("UID").fill("09712345");
+      await desk.getByText("Сохранить на устройстве").click();
+      await page.reload();
+      await expect(desk.locator("h2")).toHaveText("Лиса");
+      await page.goto("/#floor-a~0");
+      await page.getByLabel("Поделиться точкой").click();
+      await expect(desk.locator(".point-view img")).toHaveAttribute(
+        "src",
+        /tile-2.png$/,
+      );
+      await desk.getByText("Скопировать ссылку").click();
+      const url = await page.evaluate(() => navigator.clipboard.readText());
+      expect(url).toBe("http://127.0.0.1:4189/#point~floor-a~0");
+      await page.reload();
+      await desk.getByText("Открыть на карте").click();
+      await expect(page).toHaveURL(/#floor-a~0$/);
+      await expect(page.locator(".card h2")).toHaveText("Путешествие");
+    },
+  );
+}

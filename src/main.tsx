@@ -10,6 +10,9 @@ import {
   Check,
   X,
   Link2,
+  Share2,
+  BookOpen,
+  ContactRound,
   ArrowLeft,
   MapPin,
   RotateCcw,
@@ -36,6 +39,7 @@ import { Navigator } from "./Navigator";
 import type { Plan } from "./data";
 import { useJournal } from "./progress";
 import { Controls, MyPlaces, inSection, type Section } from "./Journal";
+import { Desk, findCases } from "./Desk";
 import mark from "../mark.svg";
 import { lazy, Suspense } from "react";
 const MapView = lazy(() =>
@@ -99,7 +103,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   const [district, areaFilter] = useState("");
   const [category, categoryFilter] = useState("");
   const [message, setMessage] = useState("");
-  const journal = useJournal(data.points, setMessage);
+  const journal = useJournal(data.points, setMessage, data.cases);
   const { saved, bookmark, stats, hideDone, hide } = journal;
   const [section, changeSection] = useState<Section>("saved");
   const [myKind, selectKind] = useState("");
@@ -114,7 +118,31 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   const [newData, setNewData] = useState(false);
   const [info, setInfo] = useState(false);
   const [selection, select] = useState(() => location.hash.slice(1));
-  const [id, s] = selection.split("~");
+  const overlay =
+    selection === "cases" ||
+    selection === "player" ||
+    selection.startsWith("case-") ||
+    selection.startsWith("point~");
+  const mapRoute = overlay
+    ? selection.startsWith("point~")
+      ? selection.slice(6)
+      : (history.state?.mapRoute ?? "")
+    : selection;
+  const [id, s] = mapRoute.split("~");
+  const matches =
+    !scoped && query.trim() ? findCases(data.cases ?? [], query) : [];
+  function openDesk(route: string) {
+    history.pushState({ mapRoute }, "", "#" + route);
+    select(route);
+  }
+  function closeDesk() {
+    history.replaceState(
+      null,
+      "",
+      mapRoute ? "#" + mapRoute : location.pathname,
+    );
+    select(mapRoute);
+  }
   const active = byId.get(id);
   const current = plans.find(
     (f) => f.id === (active?.map ?? (id === "map" ? s : undefined)),
@@ -235,16 +263,24 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       select(location.hash.slice(1));
       setExpanded(false);
     };
+    window.addEventListener("popstate", change);
+    window.addEventListener("hashchange", change);
+    // Адрес мог измениться между первым рендером и подпиской на события.
+    change();
+    return () => {
+      window.removeEventListener("popstate", change);
+      window.removeEventListener("hashchange", change);
+    };
+  }, []);
+  useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
         choose();
         setExpanded(false);
       }
     };
-    window.addEventListener("popstate", change);
     window.addEventListener("keydown", key);
     return () => {
-      window.removeEventListener("popstate", change);
       window.removeEventListener("keydown", key);
     };
   }, [selection]);
@@ -491,6 +527,29 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
         className="scroll"
         key={tab + filters + scope + query + section + myKind + typeFilter}
       >
+        {matches.length > 0 && tab !== "saved" && (
+          <button
+            className="case-hit"
+            onClick={() =>
+              openDesk(matches.length === 1 ? matches[0].id : "cases")
+            }
+          >
+            <BookOpen size={19} />
+            <span>
+              {matches.length === 1
+                ? matches[0].title
+                : "Симуляция дел · " + matches.length}
+              <small>
+                {matches.length === 1
+                  ? matches[0].observed
+                    ? "Событие симуляции"
+                    : "Из текстов клиента · доступность неизвестна"
+                  : "Показать события по запросу"}
+              </small>
+            </span>
+            <ChevronRight size={17} />
+          </button>
+        )}
         {filters && current && (
           <div className="intro">
             <h2>{current.title}</h2>
@@ -603,7 +662,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               </button>
             )}
           </>
-        ) : (
+        ) : matches.length && tab !== "saved" ? null : (
           <div className="empty">
             <MapPin />
             {tab === "saved" && !query
@@ -679,7 +738,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           <input
             aria-label="Поиск по карте"
             value={query}
-            placeholder="Задание, место или NPC"
+            placeholder="Задание, место, NPC или дело"
             onFocus={() => {
               if (active) choose();
               setExpanded(true);
@@ -724,6 +783,20 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               <TelegramLink />
             </div>
           )}
+          {!active && (
+            <div className="desk-links">
+              {!!data.cases?.length && (
+                <button onClick={() => openDesk("cases")}>
+                  <BookOpen size={17} />
+                  Симуляция дел{matches.length > 0 && <b>{matches.length}</b>}
+                </button>
+              )}
+              <button onClick={() => openDesk("player")}>
+                <ContactRound size={17} />
+                Моя карточка
+              </button>
+            </div>
+          )}
           <AnimatePresence mode="wait" initial={false}>
             {active && spot ? (
               <motion.div
@@ -743,6 +816,12 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                   >
                     <ArrowLeft />
                     Назад
+                  </button>
+                  <button
+                    aria-label="Поделиться точкой"
+                    onClick={() => openDesk("point~" + active.id + "~" + step)}
+                  >
+                    <Share2 />
                   </button>
                   <button
                     aria-label="Скопировать ссылку"
@@ -948,6 +1027,15 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           </button>
         </footer>
       </aside>
+      {overlay && (
+        <Desk
+          {...{ data, base, journal, active, step }}
+          route={selection}
+          initialQuery={matches.length ? query : ""}
+          go={openDesk}
+          close={closeDesk}
+        />
+      )}
       {newData && (
         <button className="notice" onClick={() => location.reload()}>
           <RefreshCw size={17} />

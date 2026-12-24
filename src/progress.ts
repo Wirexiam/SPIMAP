@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Place } from "./data";
+import type { Place, Simulation } from "./data";
 
 const marksKey = "atlas.done",
   savedKey = "atlas.saved",
@@ -79,8 +79,16 @@ function expand(values: Set<string>, keys: Map<string, string[]>) {
 }
 
 export type Status = { count: number; next: number; complete: boolean };
-export function useJournal(points: Place[], notify: (text: string) => void) {
-  const keys = useMemo(() => positions(points), [points]);
+export function useJournal(
+  points: Place[],
+  notify: (text: string) => void,
+  cases?: Simulation[],
+) {
+  const keys = useMemo(() => {
+    const groups = positions(points);
+    for (const c of cases ?? []) groups.set(c.id, [c.id + "~0"]);
+    return groups;
+  }, [points, cases]);
   const [saved, setSaved] = useState(() => stored(savedKey));
   const [marks, setMarks] = useState(() => expand(stored(marksKey), keys));
   const [hideDone, setHidden] = useState(hidden);
@@ -132,7 +140,7 @@ export function useJournal(points: Place[], notify: (text: string) => void) {
     }
     return write(marksKey, JSON.stringify([...packed]));
   }
-  function toggle(p: Place, indices?: number[]) {
+  function toggle(p: Pick<Place, "id" | "legacy">, indices?: number[]) {
     if (p.legacy) return;
     const group = keys.get(p.id)!;
     const selection = indices ? indices.map((i) => group[i]) : group;
@@ -205,6 +213,7 @@ export function useJournal(points: Place[], notify: (text: string) => void) {
     }
   }
   return {
+    keys,
     saved,
     bookmark,
     stats,

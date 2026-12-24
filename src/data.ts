@@ -66,7 +66,19 @@ export type Place = {
   related?: string[];
   linkLabels?: Record<string, string>;
 };
+export type Simulation = {
+  id: string;
+  title: string;
+  english: string;
+  aliases: string[];
+  observed: boolean;
+  summary: string;
+  actions: { label: string; outcome?: string }[];
+  shared?: string;
+  reward?: string;
+};
 export type World = {
+  cases?: Simulation[];
   schema: 1;
   width: number;
   height: number;
@@ -204,6 +216,29 @@ export async function load() {
     })
   )
     throw Error("Повреждён набор карты");
+  const nonempty = (s: unknown) => typeof s === "string" && s.trim().length > 0;
+  for (const item of data.cases ?? []) {
+    if (
+      !key(item.id) ||
+      !item.id.startsWith("case-") ||
+      ids.has(item.id) ||
+      typeof item.observed !== "boolean" ||
+      ![item.title, item.summary, item.english].every(nonempty) ||
+      !Array.isArray(item.aliases) ||
+      !item.aliases.every(nonempty) ||
+      !Array.isArray(item.actions) ||
+      item.actions.length < 2 ||
+      item.actions.some(
+        (a) =>
+          !nonempty(a.label) ||
+          (!nonempty(item.shared) && !nonempty(a.outcome)),
+      ) ||
+      (item.shared !== undefined && !nonempty(item.shared)) ||
+      (item.reward !== undefined && (!item.observed || !nonempty(item.reward)))
+    )
+      throw Error("Некорректная симуляция");
+    ids.add(item.id);
+  }
   for (const plan of plans.values())
     if (
       !data.tiles.some((t) => t.map === plan.id) ||
