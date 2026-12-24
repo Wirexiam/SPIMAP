@@ -1,0 +1,118 @@
+.discover,
+.coverage {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.coverage span {
+  display: flex;
+  justify-content: space-between;
+}
+.discover summary,
+.discover button,
+.coverage strong {
+  color: #f2d194;
+  cursor: pointer;
+}
+.discover summary,
+.discover button {
+  padding: 10px 0;
+  text-align: left;
+  width: 100%;
+  display: block;
+}
+.discover summary::before {
+  content: "+ ";
+}
+.discover details[open] summary::before {
+  content: "− ";
+}
+.discover details {
+  border-top: 1px solid #e8c79233;
+}
+.discover details div,
+.discover small {
+  display: block;
+  color: #ccccca;
+  font-size: 13px;
+  margin: 6px 0;
+}
+.discover progress {
+  width: 100%;
+  accent-color: #dbbb7c;
+  height: 6px;
+}
+.map-text {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 490;
+  overflow: hidden;
+}
+.map-text span {
+  position: absolute;
+  white-space: nowrap;
+  color: #fff4d3;
+  font:
+    600 12px Georgia,
+    serif;
+  text-shadow:
+    0 1px 3px #100f10,
+    0 0 5px #100f10,
+    1px 0 1px #100f10;
+  letter-spacing: 0.03em;
+}
+.map-text .region-name {
+  font-size: 15px;
+  letter-spacing: 0.05em;
+}
+.extras {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+  padding: 6px 14px;
+  flex-wrap: wrap;
+}
+.extras label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.extras input {
+  accent-color: #ddbd82;
+}
+.area-dialog .leaflet-popup-content-wrapper,
+.area-dialog .leaflet-popup-tip {
+  background: #112226;
+  color: #f5dcab;
+}
+.area-items {
+  display: grid;
+  max-height: min(28dvh, 230px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.area-items button {
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #d5bd8433;
+  text-align: left;
+  cursor: pointer;
+  font: 14px/1.35 system-ui;
+  color: #e5efed;
+  padding: 10px 0;
+}
+.area-items button:hover,
+.area-items button:focus-visible {
+  color: #ffd793;
+}
+.about {
+  max-height: 88dvh;
+  overflow: auto;
+}

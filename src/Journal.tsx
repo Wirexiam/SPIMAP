@@ -12,6 +12,8 @@ function action(p: Place) {
       return p.title.toLowerCase().includes("почтов")
         ? ["Проверить ящик", "Проверено"]
         : ["Отметить открытие", "Открыто"];
+    case "parcel":
+    case "document":
     case "object":
       return ["Отметить находку", "Найдено"];
     case "quest":

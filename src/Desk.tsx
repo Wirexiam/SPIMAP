@@ -1,3 +1,4 @@
+import "./account.css";
 import { useState, useRef, useEffect } from "react";
 import { motion } from "motion/react";
 import {
@@ -17,6 +18,7 @@ import {
   Compass,
 } from "lucide-react";
 import { norm, type World, type Simulation, type Place } from "./data";
+import { layers } from "./data";
 import type { Journal } from "./progress";
 import "./desk.css";
 
@@ -159,6 +161,7 @@ function EventCard({ item, journal }: { item: Simulation; journal: Journal }) {
   );
 }
 
+const servers = ["Европа", "Америка", "Азия", "HK, MO, TW"];
 const profileKey = "spimap.player.v1";
 const fields = {
   nickname: "Никнейм",
@@ -179,7 +182,18 @@ function readProfile() {
   return value;
 }
 function Player({ data, journal, go }: Pick<Props, "data" | "journal" | "go">) {
+  const { cloud, guest } = journal;
   const [profile, setProfile] = useState(readProfile);
+  const uidValid = /^[A-Za-z0-9_-]{1,40}$/.test(profile.uid);
+  const user = cloud.card ?? profile;
+  const guestCount = guest.marks.length + guest.saved.length;
+  const cloudMarks = new Set(cloud.data?.marks),
+    cloudSaved = new Set(cloud.data?.saved);
+  const pending =
+    guestCount -
+    [...guest.marks].filter((k) => cloudMarks.has(k)).length -
+    guest.saved.filter((k) => cloudSaved.has(k)).length;
+
   const [status, setStatus] = useState("");
   function save(clear = false) {
     try {
@@ -200,14 +214,7 @@ function Player({ data, journal, go }: Pick<Props, "data" | "journal" | "go">) {
   const done = new Set<string>();
   for (const p of data.points) {
     if (p.legacy) continue;
-    const group =
-      (
-        {
-          quest: "Цели заданий",
-          chest: "Сундуки и сейфы",
-          resource: "Ресурсы",
-        } as Record<string, string>
-      )[p.kind] ?? "Другие точки";
+    const group = p.kind;
     const ids = totals.get(group) ?? new Set<string>();
     journal.keys.get(p.id)?.forEach((key, i) => {
       ids.add(key);
@@ -219,34 +226,132 @@ function Player({ data, journal, go }: Pick<Props, "data" | "journal" | "go">) {
   const count = events.filter((c) => journal.stats.get(c.id)?.complete).length;
   return (
     <>
-      <div className="desk-tag">Silver Palace · На этом устройстве</div>
-      <h2>{profile.nickname.trim() || "Моя карточка"}</h2>
+      <div className="desk-tag">
+        Silver Palace · {cloud.card ? "VelnID" : "Гостевой режим"}
+      </div>
+      <h2>{user.nickname.trim() || "Моя карточка"}</h2>
       <small>
-        {[profile.region, profile.level && "Уровень " + profile.level]
+        {[
+          user.region,
+          user.level !== "" && user.level != null && "Уровень " + user.level,
+        ]
           .filter(Boolean)
           .join(" · ") || "Профиль игрока"}
       </small>
-      <h3>Мой прогресс</h3>
-      {["Цели заданий", "Сундуки и сейфы", "Ресурсы", "Другие точки"].map(
-        (group) => {
-          const ids = totals.get(group);
-          if (!ids) return null;
-          const marked = [...ids].filter((k) => done.has(k)).length;
-          return (
-            <div className="desk-stat" key={group}>
-              <span>{group}</span>
-              <b>
-                {marked} / {ids.size}
-              </b>
-              <progress value={marked} max={ids.size} />
+      <div className="map-account">
+        {!cloud.account ? (
+          <button
+            className="desk-primary"
+            disabled={cloud.busy}
+            onClick={() => void cloud.connect()}
+          >
+            Войти через VelnID
+          </button>
+        ) : (
+          <>
+            <label>
+              Игровой профиль
+              <select
+                aria-label="Игровой профиль"
+                value={cloud.card?.id ?? ""}
+                disabled={cloud.busy}
+                onChange={(e) =>
+                  void cloud.choose(
+                    cloud.account?.profiles.find(
+                      (p) => p.id === e.target.value,
+                    ),
+                  )
+                }
+              >
+                <option value="">Гость · на этом устройстве</option>
+                {cloud.account.profiles.map((c, n) => (
+                  <option key={c.id} value={c.id}>
+                    {n + 1}. {c.nickname} {c.region}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {cloud.card ? (
+              <>
+                {pending > 0 && (
+                  <>
+                    <small>
+                      На устройстве есть ещё {pending} отметок и закладок.
+                      Гостевой журнал сохранится.
+                    </small>
+                    <button
+                      className="desk-primary"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            "Добавить гостевые отметки и закладки в профиль «" +
+                              cloud.card?.nickname +
+                              "»?",
+                          )
+                        )
+                          cloud.merge(guest);
+                      }}
+                    >
+                      Перенести гостевой прогресс
+                    </button>
+                  </>
+                )}
+                <button onClick={() => void cloud.sync()}>
+                  Синхронизировать сейчас
+                </button>
+                <a
+                  href="https://id.velnpay.ru/account/#games"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Профили и приватность в VelnID ↗
+                </a>
+              </>
+            ) : (
+              <small>
+                Выберите профиль или заполните данные ниже, чтобы добавить
+                новый. Перенос отметок можно подтвердить после выбора.
+              </small>
+            )}
+            <div className="desk-share">
+              <button
+                disabled={cloud.busy}
+                onClick={() => void cloud.connect()}
+              >
+                Обновить список
+              </button>
+              <button onClick={() => void cloud.logout()}>
+                Выйти из VelnID
+              </button>
             </div>
-          );
-        },
-      )}
+          </>
+        )}
+        <small role="status">
+          {cloud.busy ? "Подключение…" : cloud.status}
+        </small>
+      </div>
+      <h3>Мой прогресс</h3>
+      {[...totals.keys()].map((group) => {
+        const ids = totals.get(group);
+        if (!ids) return null;
+        const marked = [...ids].filter((k) => done.has(k)).length;
+        return (
+          <div className="desk-stat" key={group}>
+            <span>{layers[group].name}</span>
+            <b>
+              {marked} / {ids.size}
+            </b>
+            <progress value={marked} max={ids.size} />
+          </div>
+        );
+      })}
       {events.length > 0 && (
         <button className="player-events" onClick={() => go("cases")}>
           <BookOpen />
-          Встречено событий <b>{count}</b>
+          Встречено событий{" "}
+          <b>
+            {count} / {events.length}
+          </b>
           <ChevronRight />
         </button>
       )}
@@ -254,50 +359,101 @@ function Player({ data, journal, go }: Pick<Props, "data" | "journal" | "go">) {
         Считаем отмеченные цели на всех картах. Общую цель здания и улицы
         учитываем один раз.
       </small>
-      <h3>Данные игрока</h3>
-      <form
-        autoComplete="off"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save();
-        }}
-      >
-        {names.map((name) => (
-          <label key={name}>
-            {fields[name]}
-            <input
-              maxLength={name === "level" ? 4 : 40}
-              inputMode={name === "level" ? "numeric" : "text"}
-              pattern={name === "level" ? "[0-9]+" : undefined}
-              value={profile[name]}
-              onChange={(e) => {
-                setStatus("");
-                setProfile({ ...profile, [name]: e.target.value });
+      {!cloud.card && (
+        <>
+          <h3>Данные игрока</h3>
+          <form
+            autoComplete="off"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+          >
+            {names.map((name) => (
+              <label key={name}>
+                {fields[name]}
+                {name === "uid" ? " *" : ""}
+                {name === "region" ? (
+                  <select
+                    value={profile.region}
+                    onChange={(e) => {
+                      setStatus("");
+                      setProfile({ ...profile, region: e.target.value });
+                    }}
+                  >
+                    <option value="">Не выбран</option>
+                    {servers.map((server) => (
+                      <option key={server}>{server}</option>
+                    ))}
+                    {profile.region && !servers.includes(profile.region) && (
+                      <option value={profile.region}>
+                        {profile.region} (ранее)
+                      </option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    required={name === "uid"}
+                    maxLength={name === "level" ? 4 : 40}
+                    inputMode={name === "level" ? "numeric" : "text"}
+                    pattern={
+                      name === "level"
+                        ? "[0-9]+"
+                        : name === "uid"
+                          ? "[A-Za-z0-9_\\-]+"
+                          : undefined
+                    }
+                    value={profile[name]}
+                    onChange={(e) => {
+                      setStatus("");
+                      setProfile({ ...profile, [name]: e.target.value });
+                    }}
+                  />
+                )}
+              </label>
+            ))}
+            <small>
+              UID нужен для сохранения карточки. Он не проверяется в игре и не
+              входит в ссылки и копии прогресса. Для профиля VelnID также
+              укажите никнейм.
+            </small>
+            <button disabled={!uidValid} className="desk-primary">
+              Сохранить на устройстве
+            </button>
+            {cloud.account && (
+              <button
+                type="button"
+                className="desk-primary"
+                disabled={!profile.nickname.trim() || !uidValid || cloud.busy}
+                onClick={() =>
+                  void cloud.create(
+                    profile.nickname,
+                    profile.region,
+                    profile.uid,
+                    profile.level,
+                  )
+                }
+              >
+                Создать закрытый профиль VelnID
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Удалить данные игрока из этого браузера? Отметки останутся.",
+                  )
+                )
+                  save(true);
               }}
-            />
-          </label>
-        ))}
-        <small>
-          Все поля необязательны. Данные хранятся в этом браузере и не входят в
-          ссылки и копии прогресса. UID не проверяется. Синхронизация с VelnID
-          пока недоступна.
-        </small>
-        <button className="desk-primary">Сохранить на устройстве</button>
-        <button
-          type="button"
-          onClick={() => {
-            if (
-              window.confirm(
-                "Удалить данные игрока из этого браузера? Отметки останутся.",
-              )
-            )
-              save(true);
-          }}
-        >
-          Удалить данные игрока
-        </button>
-        <small role="status">{status}</small>
-      </form>
+            >
+              Удалить данные игрока
+            </button>
+            <small role="status">{status}</small>
+          </form>
+        </>
+      )}
     </>
   );
 }
@@ -346,7 +502,9 @@ function Point({ active, route, step, data, base, close }: Props) {
       )}
       {label && <p>{label}</p>}
       <div className="point-view" data-attachment={point.attachment_type}>
-        {failed ? (
+        {active.shape ? (
+          active.area || label
+        ) : failed ? (
           "Предпросмотр недоступен"
         ) : (
           <>

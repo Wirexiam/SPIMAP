@@ -887,18 +887,6 @@ h2 {
   gap: 6px;
   margin: 0 18px 10px;
 }
-.criteria select {
-  width: 0;
-  flex: 1;
-  font: inherit;
-  font-size: 12px;
-  background: #102127;
-  border: 1px solid #94b5af52;
-  padding: 8px 5px;
-  color: #d9e7e5;
-  border-radius: 7px;
-  text-overflow: ellipsis;
-}
 .intro,
 .open-plan {
   padding: 13px 12px;
@@ -1011,9 +999,6 @@ h2 {
   }
   .search input {
     font-size: 16px;
-  }
-  .criteria select {
-    min-height: 40px;
   }
   .expanded .sheet {
     max-height: min(67dvh, 620px);

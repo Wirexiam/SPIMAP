@@ -260,12 +260,23 @@ for (const width of [360, 1280]) {
       await expect(desk.locator("h2")).toHaveText("Красная дверь");
       await desk.getByLabel("Закрыть окно").click();
       await page.getByRole("button", { name: "Моя карточка" }).click();
-      await expect(desk.locator(".player-events b")).toHaveText("1");
+      await expect(desk.locator(".player-events b")).toHaveText("1 / 2");
       await desk.getByLabel("Никнейм").fill("Лиса");
+      await expect(desk.getByText("Сохранить на устройстве")).toBeDisabled();
+      await expect(desk.getByLabel("Сервер").locator("option")).toHaveText([
+        "Не выбран",
+        "Европа",
+        "Америка",
+        "Азия",
+        "HK, MO, TW",
+      ]);
+      await desk.getByLabel("Сервер").selectOption("Азия");
       await desk.getByLabel("UID").fill("09712345");
       await desk.getByText("Сохранить на устройстве").click();
       await page.reload();
       await expect(desk.locator("h2")).toHaveText("Лиса");
+      await expect(desk.getByLabel("Сервер")).toHaveValue("Азия");
+      await expect(desk.getByLabel("UID")).toHaveValue("09712345");
       await page.goto("/#floor-a~0");
       await page.getByLabel("Поделиться точкой").click();
       await expect(desk.locator(".point-view img")).toHaveAttribute(
@@ -282,3 +293,107 @@ for (const width of [360, 1280]) {
     },
   );
 }
+test("Гостевые отметки, два профиля, конфликт и выход", async ({ page }) => {
+  await setup(page);
+  let revision = 0,
+    conflict = false;
+  let server = { marks: ["chest-a~0"], saved: [] as string[] };
+  await page.route("**/api/account/**", (route) => {
+    const req = route.request();
+    if (req.method() === "GET")
+      return route.fulfill({ json: { csrf: "test" } });
+    expect(req.headers()["x-csrf-token"]).toBe("test");
+    if (req.url().endsWith("/logout")) return route.fulfill({ json: {} });
+    const body = req.postDataJSON();
+    if (body.action === "list")
+      return route.fulfill({
+        json: {
+          revision: 1 + revision,
+          profiles: [
+            { id: "a", nickname: "Север" },
+            { id: "b", nickname: "Юг" },
+          ],
+        },
+      });
+    if (body.action === "create") {
+      expect(body.profile.revision).toBe(3);
+      expect(body.profile.uid).toBe("0007");
+      expect(body.profile.region).toBe("Европа");
+      return route.fulfill({
+        json: {
+          revision: 4,
+          profiles: [
+            { id: "a", nickname: "Север" },
+            { id: "b", nickname: "Юг" },
+            { id: "c", nickname: body.profile.nickname },
+          ],
+        },
+      });
+    }
+    if (body.card === "b" || body.card === "c")
+      return route.fulfill({
+        json: { revision: 0, data: { marks: [], saved: [] } },
+      });
+    if (body.action === "write") {
+      if (!conflict) {
+        revision++;
+        conflict = true;
+        server = { marks: ["herb-a~0"], saved: ["building"] };
+        return route.fulfill({ status: 409, json: {} });
+      }
+      expect(body.revision).toBe(revision);
+      revision++;
+      server = body.data;
+    }
+    return route.fulfill({ json: { revision, data: server } });
+  });
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("atlas.done")) {
+      localStorage.setItem("atlas.done", JSON.stringify(["case-a"]));
+      localStorage.setItem("atlas.saved", JSON.stringify(["herb-c"]));
+    }
+  });
+  await page.goto("/#player");
+  const desk = page.locator("dialog.desk");
+  await desk.getByText("Войти через VelnID").click();
+  const select = desk.getByLabel("Игровой профиль");
+  await select.selectOption("a");
+  await expect(
+    desk
+      .locator(".desk-stat")
+      .filter({ hasText: "Сундуки и сейфы" })
+      .locator("b"),
+  ).toHaveText("1 / 1");
+  await expect(desk.locator(".player-events b")).toHaveText("0 / 2");
+  page.once("dialog", (d) => d.accept());
+  await desk.getByText("Перенести гостевой прогресс").click();
+  await expect.poll(() => revision).toBe(2);
+  expect(server).toEqual({
+    marks: ["case-a~0", "herb-a~0"],
+    saved: ["building", "herb-c"],
+  });
+  await select.selectOption("");
+  await desk.getByLabel("Никнейм").fill("Восток");
+  await expect(
+    desk.getByText("Создать закрытый профиль VelnID"),
+  ).toBeDisabled();
+  await desk.getByLabel("Сервер").selectOption("Европа");
+  await desk.getByLabel("UID").fill("0007");
+  await desk.getByText("Создать закрытый профиль VelnID").click();
+  await expect(desk.locator("h2")).toHaveText("Восток");
+  await select.selectOption("b");
+  await expect(desk.locator("h2")).toHaveText("Юг");
+  await expect(desk.locator(".player-events b")).toHaveText("0 / 2");
+  await select.selectOption("a");
+  await expect(desk.locator(".player-events b")).toHaveText("1 / 2");
+  await page.reload();
+  await expect(desk.locator("h2")).toHaveText("Север");
+  await desk.getByText("Выйти из VelnID").click();
+  await expect(desk.getByText("Войти через VelnID")).toBeVisible();
+  expect(
+    await page.evaluate(() => [
+      localStorage.getItem("atlas.done"),
+      localStorage.getItem("atlas.saved"),
+    ]),
+  ).toEqual(['["case-a"]', '["herb-c"]']);
+});

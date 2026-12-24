@@ -5,6 +5,8 @@
 !/package.json
 !/package-lock.json
 !/index.html
+!/embed.html
+!/vite.config.mjs
 !/mark.svg
 !/tsconfig.json
 !/playwright.config.ts

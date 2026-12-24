@@ -158,6 +158,7 @@
   font-size: 16px;
 }
 .desk-search,
+.desk form select,
 .desk form input {
   border-radius: 10px;
   background: #06151a77;
@@ -272,9 +273,20 @@
   font-size: 13px;
   color: var(--muted);
 }
+.desk form select,
 .desk form input {
   margin: 5px 0 0;
   color: white;
+}
+.desk form select {
+  font: inherit;
+  font-size: 16px;
+  min-width: 0;
+  width: 100%;
+  color-scheme: dark;
+}
+.desk form select option {
+  background: #102127;
 }
 .desk form small,
 .desk form button {

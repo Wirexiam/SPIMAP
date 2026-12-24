@@ -35,6 +35,8 @@ import {
   type Place,
   type Kind,
 } from "./data";
+import { Filter } from "./Filter";
+import { useDistrict, belongs } from "./districts";
 import { Navigator } from "./Navigator";
 import type { Plan } from "./data";
 import { useJournal } from "./progress";
@@ -54,7 +56,8 @@ import "@fontsource/cormorant-garamond/cyrillic-600.css";
 import "./style.css";
 
 const root = createRoot(document.getElementById("root")!);
-const initial: Kind[] = ["quest", "teleport", "landmark", "building", "sewer"];
+import { Details, Coverage, People } from "./Explore";
+const fallback: Kind[] = ["quest", "teleport", "landmark", "building", "sewer"];
 
 function Badge({ kind }: { kind: Kind }) {
   const { color, icon: Icon } = layers[kind];
@@ -100,7 +103,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       ),
     [data],
   );
-  const [district, areaFilter] = useState("");
+  const { district, districts, areaFilter, travel, flight } = useDistrict(data);
   const [category, categoryFilter] = useState("");
   const [message, setMessage] = useState("");
   const journal = useJournal(data.points, setMessage, data.cases);
@@ -108,6 +111,15 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
   const [section, changeSection] = useState<Section>("saved");
   const [myKind, selectKind] = useState("");
   const [subtype, setSubtype] = useState("");
+  const initial = useMemo(
+    () =>
+      data.exploration?.layers.filter((l) => l.initial).map((l) => l.id) ??
+      fallback,
+    [data],
+  );
+  const [person, setPerson] = useState("");
+  const [zones, setZones] = useState(true);
+  const [labels, setLabels] = useState(true);
   const [enabled, setEnabled] = useState(initial);
   const [query, setQuery] = useState("");
   const [scoped, setScoped] = useState(false);
@@ -159,19 +171,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       ),
     [local],
   );
-  const inDistrict = (p: Place) =>
-    !district || p.area?.split(",").some((s) => norm(s) === norm(district));
-  const districts = useMemo(
-    () =>
-      [
-        ...new Set(
-          local
-            .map((p) => p.area)
-            .filter((a): a is string => !!a && !a.includes(",")),
-        ),
-      ].sort((a, b) => a.localeCompare(b, "ru")),
-    [local],
-  );
+  const inDistrict = (p: Place) => belongs(p.area, district);
   const categories = useMemo(
     () =>
       [
@@ -185,7 +185,9 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     [local],
   );
   const loot =
-    enabled.length === 1 && ["resource", "object", "chest"].includes(enabled[0])
+    enabled.length === 1 &&
+    (data.exploration?.layers.find((l) => l.id === enabled[0])?.filter ??
+      ["resource", "object", "chest"].includes(enabled[0]))
       ? enabled[0]
       : undefined;
   const options = useMemo(
@@ -194,12 +196,15 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
         ? [
             ...new Set(
               local
-                .filter((p) => p.kind === loot && inDistrict(p))
+                .filter(
+                  (p) =>
+                    p.kind === loot && (inDistrict(p) || p.title === subtype),
+                )
                 .map((p) => p.title),
             ),
           ].sort((a, b) => a.localeCompare(b, "ru"))
         : [],
-    [loot, local, district],
+    [loot, local, district, subtype],
   );
   const typeFilter = options.includes(subtype) ? subtype : "";
   const tally = useMemo(() => {
@@ -208,6 +213,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     for (const p of local) {
       if (
         !inDistrict(p) ||
+        (p.guests && person && !p.guests[person]) ||
         (category && p.category !== category) ||
         (typeFilter && p.kind === loot && p.title !== typeFilter)
       )
@@ -217,7 +223,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       if (stats.get(p.id)!.complete) t.finished++;
     }
     return result;
-  }, [stats, local, district, category, typeFilter, loot]);
+  }, [stats, local, district, category, typeFilter, loot, person]);
   const step =
     active && Number.isInteger(+s) && +s >= 0 && +s < active.spots.length
       ? +s
@@ -235,6 +241,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     setInfo(false);
   }
   function reset() {
+    setPerson("");
     setSubtype("");
     setQuery("");
     setScoped(false);
@@ -313,8 +320,9 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
     }
   }, [message]);
   const visible = useMemo(() => {
-    const words = norm(query).split(" ").filter(Boolean);
-    return entries
+    const term = norm(query);
+    const words = term.split(" ").filter(Boolean);
+    const hits = entries
       .filter(
         ([p, line]) =>
           (tab === "saved"
@@ -324,22 +332,27 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               ((!scoped && query.trim()) ||
                 (p.map === scope &&
                   enabled.includes(p.kind) &&
+                  (!p.guests || !person || p.guests[person]) &&
                   (!typeFilter || p.title === typeFilter) &&
                   inDistrict(p) &&
                   (!category || p.category === category)))) &&
           words.every((w) => line.includes(w)),
       )
-      .map(([p]) => p)
-      .sort(
-        (a, b) =>
-          Number(!!a.legacy) - Number(!!b.legacy) ||
-          Number(b.map === scope) - Number(a.map === scope) ||
-          Number(norm(b.title).startsWith(norm(query))) -
-            Number(norm(a.title).startsWith(norm(query))) ||
-          a.title.localeCompare(b.title, "ru"),
-      );
+      .map(([p]) => p);
+    if (tab === "layers" && !term) return hits;
+    const prefix = new Set(
+      term ? hits.filter((p) => norm(p.title).startsWith(term)) : [],
+    );
+    return hits.sort(
+      (a, b) =>
+        Number(!!a.legacy) - Number(!!b.legacy) ||
+        Number(b.map === scope) - Number(a.map === scope) ||
+        Number(prefix.has(b)) - Number(prefix.has(a)) ||
+        a.title.localeCompare(b.title, "ru"),
+    );
   }, [
     entries,
+    person,
     query,
     enabled,
     saved,
@@ -454,39 +467,37 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       )}
       {filters && !current && districts.length > 1 && (
         <div className="criteria">
-          <select
-            aria-label="Район"
+          <Filter
+            label="Район"
+            all="Все районы"
             value={district}
-            onChange={(e) => areaFilter(e.target.value)}
-          >
-            <option value="">Все районы</option>
-            {districts.map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
+            options={districts}
+            change={(name) => {
+              travel(name);
+              if (matchMedia("(max-width:760px)").matches) setExpanded(false);
+            }}
+          />
           {categories.length > 0 && (
-            <select
-              aria-label="Категория задания"
+            <Filter
+              label="Категория задания"
+              all="Все категории"
               value={category}
-              onChange={(e) => {
-                categoryFilter(e.target.value);
-                if (e.target.value) {
+              options={categories}
+              change={(name) => {
+                categoryFilter(name);
+                if (name) {
                   setEnabled(["quest", "poi"]);
                   setSubtype("");
                 }
               }}
-            >
-              <option value="">Все категории</option>
-              {categories.map((a) => (
-                <option key={a}>{a}</option>
-              ))}
-            </select>
+            />
           )}
-          {(category || district) && (
+          {(category || district || person) && (
             <button
               aria-label="Очистить фильтры"
               onClick={() => {
-                areaFilter("");
+                if (district) travel("");
+                setPerson("");
                 categoryFilter("");
                 setEnabled(initial);
               }}
@@ -496,6 +507,39 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           )}
         </div>
       )}
+      {(filters ||
+        (tab === "list" &&
+          !query &&
+          (enabled.includes("invite") || enabled.includes("resource")))) &&
+        !current &&
+        data.exploration && (
+          <div className="extras">
+            {enabled.includes("invite") && (
+              <People data={data} value={person} change={setPerson} />
+            )}
+            {filters && !!data.exploration.labels.length && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={labels}
+                  onChange={() => setLabels(!labels)}
+                />
+                Подписи
+              </label>
+            )}
+            {!!data.exploration.zones.length &&
+              enabled.includes("resource") && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={zones}
+                    onChange={() => setZones(!zones)}
+                  />
+                  Зоны обогащения
+                </label>
+              )}
+          </div>
+        )}
       {tab !== "saved" && !query && options.length > 0 && (
         <div className="subtype">
           <select
@@ -584,7 +628,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                     tally.get(k)!.finished ? { color: "#a6f2d0" } : undefined
                   }
                 >
-                  {tally.get(k)!.finished ? tally.get(k)!.finished + "/" : ""}
+                  {tally.get(k)!.finished + "/"}
                   {tally.get(k)!.total}
                 </small>
                 <span className="tick">
@@ -649,6 +693,15 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                       : p.map
                         ? plans.find((f) => f.id === p.map)?.level + " · "
                         : ""}
+                    {p.shape && p.spots[0].label
+                      ? p.shape === "network"
+                        ? "Под землёй · "
+                        : p.shape === "district"
+                          ? "Район · "
+                          : p.shape === "range"
+                            ? "Зона · "
+                            : ""
+                      : ""}
                     {p.area || p.category || layers[p.kind].name} · №
                     {p.id.split("-").pop()}
                   </small>
@@ -694,10 +747,14 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
       >
         <MapView
           key={scope || "surface"}
+          district={district}
+          flight={flight}
           plan={current}
           data={data}
           base={base}
           visible={markers}
+          zones={zones}
+          labels={labels}
           stats={stats}
           marked={!!active && journal.isMarked(active, step)}
           active={active}
@@ -773,7 +830,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                 {filters
                   ? planOnly
                     ? "План этажа"
-                    : "Слои карты"
+                    : district || "Слои карты"
                   : "Результаты"}
                 <small>
                   {planOnly && filters ? "Без меток" : visible.length}
@@ -791,9 +848,19 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                   Симуляция дел{matches.length > 0 && <b>{matches.length}</b>}
                 </button>
               )}
-              <button onClick={() => openDesk("player")}>
+              <button
+                aria-label="Моя карточка"
+                title={journal.cloud.card?.nickname}
+                onClick={() => openDesk("player")}
+              >
                 <ContactRound size={17} />
-                Моя карточка
+                {journal.cloud.card ? (
+                  <span className="active-profile">
+                    {journal.cloud.card.nickname}
+                  </span>
+                ) : (
+                  "Моя карточка"
+                )}
               </button>
             </div>
           )}
@@ -848,7 +915,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                 {active.legacy && (
                   <p className="warning">
                     Архивная запись. Доступность или привязка не подтверждена.
-                    Старая позиция показана отдельно.
+                    {!active.shape && "Старая позиция показана отдельно."}
                   </p>
                 )}
                 <h2>{active.title}</h2>
@@ -869,6 +936,14 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
                     choose={choose}
                   />
                 )}
+                <Details
+                  data={data}
+                  p={active}
+                  i={step}
+                  person={person}
+                  journal={journal}
+                  choose={choose}
+                />
                 {!!floors.length && (
                   <div className="open-plan">
                     <strong>Открыть план</strong>
@@ -1017,6 +1092,8 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
           <button
             onClick={() => {
               reset();
+              if (district) travel("");
+              setPerson("");
               if (current) setEnabled(kinds);
               changeTab("layers");
               setExpanded(false);
@@ -1063,6 +1140,7 @@ function App({ data, base, revision }: Awaited<ReturnType<typeof load>>) {
               <X />
             </button>
             <h2>О карте</h2>
+            <Coverage data={data} />
             <p>
               Неофициальная карта Silver Palace. Нажмите на название карты,
               чтобы открыть здание или канализацию. Стрелка возвращает к месту

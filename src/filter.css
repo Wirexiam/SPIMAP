@@ -1,0 +1,91 @@
+.criteria .atlas-filter,
+.map-filters .atlas-filter {
+  min-width: 0;
+  flex: 1;
+  justify-content: space-between;
+  gap: 4px;
+  border: 1px solid #94b5af52;
+  background: #0c1e24;
+  padding: 6px 9px;
+  min-height: 38px;
+  border-radius: 9px;
+  color: #d9e7e5;
+  font-size: 12px;
+}
+.atlas-filter span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-filter svg {
+  color: var(--gold);
+  transition: transform 0.16s;
+}
+.atlas-filter[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+button.atlas-filter:is([data-applied="true"], [aria-expanded="true"], :hover) {
+  background: linear-gradient(115deg, #353934, #1a2c2d);
+  color: #f2d69f;
+  border-color: #deb97999;
+}
+.atlas-options {
+  position: fixed;
+  z-index: 5000;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: linear-gradient(130deg, #1d3539, #102127 70%);
+  padding: 5px;
+  border: 1px solid #caae7b88;
+  border-radius: 12px;
+  box-shadow: 0 12px 32px #0008;
+  scrollbar-width: thin;
+  scrollbar-color: #977f5e #102127;
+}
+.atlas-options [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 11px;
+  font-size: 13px;
+  border-radius: 7px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 5px;
+}
+.atlas-options [aria-selected="true"] {
+  font-weight: 700;
+  color: var(--gold);
+}
+.atlas-options [data-highlight="true"] {
+  background: #efd1981a;
+  box-shadow: inset 2px 0 var(--gold);
+}
+@media (hover: hover) {
+  .atlas-options [role="option"]:hover {
+    background: #ffffff14;
+    color: #ffdfa7;
+  }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .atlas-options [role="option"],
+  .criteria .atlas-filter,
+  .map-filters .atlas-filter {
+    min-height: 44px;
+  }
+  .atlas-options [role="option"] {
+    font-size: 14px;
+  }
+}
+.district-outline {
+  z-index: 2;
+  pointer-events: none;
+}
+@media (max-width: 760px) {
+  .sheet-actions .handle {
+    font-size: 13px;
+    overflow: hidden;
+  }
+}

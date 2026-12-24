@@ -16,7 +16,18 @@ import {
   ScrollText,
   Waypoints,
 } from "lucide-react";
-export const layers = {
+import {
+  Package,
+  FileText,
+  Users,
+  ScanEye,
+  Binoculars,
+  type LucideIcon,
+} from "lucide-react";
+export const layers: Record<
+  string,
+  { name: string; color: string; icon: LucideIcon }
+> = {
   quest: { name: "Задания", color: "#ffcc78", icon: ScrollText },
   poi: { name: "Точки интереса", color: "#e4aeef", icon: Puzzle },
   npc: { name: "Встречи с NPC", color: "#abbcff", icon: MessagesSquare },
@@ -34,8 +45,15 @@ export const layers = {
   object: { name: "Предметы", color: "#86b8d7", icon: Box },
   prop: { name: "Объекты заданий", color: "#ef999b", icon: Waypoints },
 };
-export type Kind = keyof typeof layers;
+export type Kind = string;
 export const kinds = Object.keys(layers) as Kind[];
+Object.assign(layers, {
+  parcel: { name: "", color: "#f6cf86", icon: Package },
+  document: { name: "", color: "#ddcec0", icon: FileText },
+  invite: { name: "", color: "#f5a1b9", icon: Users },
+  scout: { name: "", color: "#ee947e", icon: Binoculars },
+  observe: { name: "", color: "#a8d1e8", icon: ScanEye },
+});
 export type Spot = {
   x: number;
   y: number;
@@ -53,7 +71,36 @@ export type Plan = {
   size: number;
   bounds: [number, number, number, number];
 };
+export type Layer = {
+  id: string;
+  name: string;
+  initial?: boolean;
+  filter?: boolean;
+};
+type Collection = {
+  name: string;
+  exp: number;
+  levels: { level: number; exp: number; rewards: string[] }[];
+};
+export type Expansion = {
+  updatedAt: string;
+  layers: Layer[];
+  patches: Record<string, Partial<Place>>;
+  additions: Place[];
+  collections: Record<string, Collection>;
+  zones: (Spot & { radius: number; ids: string[]; name: string })[];
+  labels: (Spot & { name: string })[];
+};
 export type Place = {
+  shape?: "range" | "network" | "district" | "unknown";
+  collection?: string;
+  condition?: string;
+  site?: string;
+  aliases?: string[];
+  former?: boolean;
+  radius?: number;
+  guests?: Record<string, { name: string; first?: string; repeat?: string }>;
+  links?: { id: string; spot: number; at: number }[];
   map?: string;
   legacy?: boolean;
   category?: string;
@@ -78,6 +125,8 @@ export type Simulation = {
   reward?: string;
 };
 export type World = {
+  exploration?: Expansion;
+  districts?: Record<string, [number, number][]>;
   cases?: Simulation[];
   schema: 1;
   width: number;
@@ -102,6 +151,9 @@ export function index(p: Place) {
       layers[p.kind].name,
       p.area,
       p.text,
+      p.condition,
+      ...(p.aliases ?? []),
+      ...Object.values(p.guests ?? {}).map((g) => g.name),
       ...p.spots.map((s) => s.label),
     ].join(" "),
   );
@@ -127,6 +179,38 @@ export async function load() {
   const data: World = await request(base + "atlas.json");
   const plans = new Map<string, Plan>();
   const key = (id: string) => typeof id === "string" && /^[-a-z0-9]+$/.test(id);
+  const exp = data.exploration;
+  if (exp) {
+    const registry = new Set<string>();
+    for (const l of exp.layers) {
+      if (
+        !key(l.id) ||
+        l.id in Object.prototype ||
+        !l.name?.trim() ||
+        registry.has(l.id)
+      )
+        throw Error("Некорректный слой");
+      registry.add(l.id);
+      layers[l.id] = {
+        ...(layers[l.id] ?? { icon: Box, color: "#ddc6a2" }),
+        name: l.name,
+      };
+    }
+    data.points = data.points
+      .map((p) => ({ ...p, ...exp.patches[p.id], id: p.id }))
+      .concat(exp.additions);
+    const active = new Set(
+      data.points.filter((p) => !p.legacy).map((p) => p.kind),
+    );
+    if ([...active].some((k) => !registry.has(k)))
+      throw Error("Нет описания слоя");
+    kinds.splice(
+      0,
+      kinds.length,
+      ...[...registry].filter((k) => active.has(k)),
+    );
+    window.dispatchEvent(new Event("atlas-layers"));
+  }
   const dims = (p: World | Plan) =>
     [p.width, p.height, p.size].every(
       (n) => Number.isSafeInteger(n) && n > 0 && n <= 65536,
@@ -189,7 +273,8 @@ export async function load() {
     ) ||
     !data.points.every((p) => {
       if (
-        !kinds.includes(p.kind) ||
+        (!kinds.includes(p.kind) &&
+          !(p.legacy && Object.hasOwn(layers, p.kind))) ||
         !/^[-a-z0-9]+$/.test(p.id) ||
         ids.has(p.id) ||
         typeof p.title !== "string" ||
@@ -208,7 +293,19 @@ export async function load() {
             (s.step !== undefined && !Number.isSafeInteger(s.step)),
         ) ||
         !p.spots.length ||
-        !p.spots.every((s) => valid(s, p.map))
+        (p.shape && p.shape !== "range"
+          ? !(
+              p.spots.length === 1 &&
+              !p.map &&
+              ((p.shape === "unknown" && p.legacy) ||
+                (p.shape === "network" &&
+                  p.site &&
+                  data.points.some(
+                    (q) => q.id === p.site && q.kind === "sewer",
+                  )) ||
+                (p.shape === "district" && p.area && data.districts?.[p.area]))
+            )
+          : !p.spots.every((s) => valid(s, p.map)))
       )
         return false;
       ids.add(p.id);
@@ -248,5 +345,53 @@ export async function load() {
   for (const p of data.points)
     if (p.kind === "npc" && p.category === "Цель навигации")
       p.kind = "navigation";
+  if (data.districts !== undefined) {
+    if (
+      !data.districts ||
+      typeof data.districts !== "object" ||
+      Array.isArray(data.districts) ||
+      Object.keys(data.districts).length > 128
+    )
+      throw Error("Некорректный список районов");
+    for (const [name, ring] of Object.entries(data.districts)) {
+      if (
+        !name.trim() ||
+        !Array.isArray(ring) ||
+        ring.length < 3 ||
+        ring.length > 8192 ||
+        ring.some(
+          (v) =>
+            !Array.isArray(v) ||
+            v.length !== 2 ||
+            !v.every(Number.isFinite) ||
+            v[0] < 0 ||
+            v[0] > data.width ||
+            v[1] < 0 ||
+            v[1] > data.height,
+        )
+      )
+        throw Error("Некорректная граница района");
+    }
+  }
+  if (exp) {
+    const all = new Map(data.points.map((p) => [p.id, p]));
+    for (const p of data.points) {
+      if (
+        p.links?.some((l) => !p.spots[l.at] || !all.get(l.id)?.spots[l.spot]) ||
+        (p.shape === "range" && !(Number.isFinite(p.radius) && p.radius! > 0))
+      )
+        throw Error("Некорректная связь");
+    }
+    if (
+      exp.zones.some(
+        (z) =>
+          !valid(z) ||
+          !Number.isFinite(z.radius) ||
+          z.radius <= 0 ||
+          z.ids.some((id) => !all.has(id)),
+      )
+    )
+      throw Error("Некорректная зона");
+  }
   return { base, revision, data };
 }

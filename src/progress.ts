@@ -1,3 +1,4 @@
+import { useAccount } from "./account";
 import { useEffect, useMemo, useState } from "react";
 import type { Place, Simulation } from "./data";
 
@@ -89,14 +90,25 @@ export function useJournal(
     for (const c of cases ?? []) groups.set(c.id, [c.id + "~0"]);
     return groups;
   }, [points, cases]);
-  const [saved, setSaved] = useState(() => stored(savedKey));
-  const [marks, setMarks] = useState(() => expand(stored(marksKey), keys));
+  const cloud = useAccount();
+  const [guestSaved, setGuestSaved] = useState(() => stored(savedKey));
+  const [guestMarks, setGuestMarks] = useState(() =>
+    expand(stored(marksKey), keys),
+  );
+  const saved = useMemo(
+    () => (cloud.data ? new Set(cloud.data.saved) : guestSaved),
+    [cloud.data, guestSaved],
+  );
+  const marks = useMemo(
+    () => (cloud.data ? expand(new Set(cloud.data.marks), keys) : guestMarks),
+    [cloud.data, guestMarks, keys],
+  );
   const [hideDone, setHidden] = useState(hidden);
   useEffect(() => {
     const change = (e: StorageEvent) => {
       if (e.key === null || e.key === marksKey)
-        setMarks(expand(stored(marksKey), keys));
-      if (e.key === null || e.key === savedKey) setSaved(stored(savedKey));
+        setGuestMarks(expand(stored(marksKey), keys));
+      if (e.key === null || e.key === savedKey) setGuestSaved(stored(savedKey));
       if (e.key === null || e.key === filterKey) setHidden(hidden());
     };
     window.addEventListener("storage", change);
@@ -129,7 +141,11 @@ export function useJournal(
     write(filterKey, value ? "1" : "0");
   }
   function saveMarks(next: Set<string>) {
-    setMarks(next);
+    if (cloud.card) {
+      cloud.change({ marks: [...next] });
+      return true;
+    }
+    setGuestMarks(next);
     // Для полностью отмеченных карточек сохраняем прежний формат идентификаторов.
     const packed = new Set(next);
     for (const [id, group] of keys) {
@@ -155,7 +171,11 @@ export function useJournal(
     const copy = new Set(saved);
     if (copy.has(p.id)) copy.delete(p.id);
     else copy.add(p.id);
-    setSaved(copy);
+    if (cloud.card) {
+      cloud.change({ saved: [...copy] });
+      return;
+    }
+    setGuestSaved(copy);
     write(savedKey, JSON.stringify([...copy]));
   }
   function download() {
@@ -205,7 +225,12 @@ export function useJournal(
       )
         return;
       const ok = saveMarks(next);
-      setSaved(bookmarks);
+      if (cloud.card) {
+        cloud.change({ saved: [...bookmarks] });
+        notify("Копия добавлена в профиль");
+        return;
+      }
+      setGuestSaved(bookmarks);
       if (write(savedKey, JSON.stringify([...bookmarks])) && ok)
         notify("Прогресс и закладки объединены");
     } catch {
@@ -214,6 +239,8 @@ export function useJournal(
   }
   return {
     keys,
+    cloud,
+    guest: { marks: [...guestMarks], saved: [...guestSaved] },
     saved,
     bookmark,
     stats,
